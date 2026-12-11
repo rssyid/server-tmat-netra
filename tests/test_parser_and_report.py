@@ -1,0 +1,475 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.netra_client import WIB, NetraClient, StationMeta, StationReading
+from src.parser import (
+    STATUS_ACTIVE,
+    STATUS_LATE,
+    STATUS_OFFLINE,
+    build_report_rows,
+    classify_status,
+    format_date_id,
+    format_datetime_id,
+    format_decimal_id,
+    format_duration_id,
+    format_percent_id,
+    parse_station_name,
+)
+from src.report_builder import (
+    build_email_html,
+    build_error_html,
+    build_error_subject,
+    build_excel_report,
+    build_report_subject,
+    sanitize_windows_subject,
+)
+from src.smtp_sender import send_via_smtp
+from src.state_tracker import apply_daily_diff, save_current_state
+import tmat_report
+
+ALL_57_STATIONS: list[tuple[str, str, tuple[str, str, str]]] = [
+    ("BAS - A07", "BAS", ("BAS", "BAS", "A07")),
+    ("GAN1 - M096", "GAN", ("GAN", "GAN1", "M096")),
+    ("GAN1 - M127", "GAN", ("GAN", "GAN1", "M127")),
+    ("GAN2 - I55", "GAN", ("GAN", "GAN2", "I55")),
+    ("GAN2 - J079", "GAN", ("GAN", "GAN2", "J079")),
+    ("GAN2 - K67", "GAN", ("GAN", "GAN2", "K67")),
+    ("GAN2 - N58", "GAN", ("GAN", "GAN2", "N58")),
+    ("GAN3 - E61", "GAN", ("GAN", "GAN3", "E61")),
+    ("GAN3 - G72", "GAN", ("GAN", "GAN3", "G72")),
+    ("JJP1 - A43", "JJP", ("JJP", "JJP1", "A43")),
+    ("JJP1 - B54", "JJP", ("JJP", "JJP1", "B54")),
+    ("JJP1 - C50", "JJP", ("JJP", "JJP1", "C50")),
+    ("JJP2 - C13R", "JJP", ("JJP", "JJP2", "C13R")),
+    ("NJP - F42", "NJP", ("NJP", "NJP", "F42")),
+    ("PANP - D16", "PANP", ("PANP", "PANP", "D16")),
+    ("PLDK - D28", "PLD", ("PLD", "PLDK", "D28")),
+    ("PTW1 - C10", "PTW", ("PTW", "PTW1", "C10")),
+    ("PTW1 - H28", "PTW", ("PTW", "PTW1", "H28")),
+    ("PTW2 - G66", "PTW", ("PTW", "PTW2", "G66")),
+    ("PTW2 - H52", "PTW", ("PTW", "PTW2", "H52")),
+    ("SAM - W02", "SAM", ("SAM", "SAM", "W02")),
+    ("SUMK - F37", "SUM", ("SUM", "SUMK", "F37")),
+    ("THIP AGT - 72-18", "THIP", ("THIP", "AGT", "72-18")),
+    ("THIP BEL - 49-33", "THIP", ("THIP", "BEL", "49-33")),
+    ("THIP BIT - 71-17", "THIP", ("THIP", "BIT", "71-17")),
+    ("THIP CEN - 11-21", "THIP", ("THIP", "CEN", "11-21")),
+    ("THIP CEN - 13-22", "THIP", ("THIP", "CEN", "13-22")),
+    ("THIP CEN - 7-22", "THIP", ("THIP", "CEN", "7-22")),
+    ("THIP EBO - 70-07", "THIP", ("THIP", "EBO", "70-07")),
+    ("THIP EBO - 75-11", "THIP", ("THIP", "EBO", "75-11")),
+    ("THIP JAT - 43-32", "THIP", ("THIP", "JAT", "43-32")),
+    ("THIP JAT - 45-30", "THIP", ("THIP", "JAT", "45-30")),
+    ("THIP JAT - 48-31", "THIP", ("THIP", "JAT", "48-31")),
+    ("THIP KEM - 35-18", "THIP", ("THIP", "KEM", "35-18")),
+    ("THIP KEM - 40-16", "THIP", ("THIP", "KEM", "40-16")),
+    ("THIP KEM - 54", "THIP", ("THIP", "KEM", "54")),
+    ("THIP KEP - 43-03", "THIP", ("THIP", "KEP", "43-03")),
+    ("THIP MAG - 59-24", "THIP", ("THIP", "MAG", "59-24")),
+    ("THIP MAG - 63-23", "THIP", ("THIP", "MAG", "63-23")),
+    ("THIP MER - 71-03", "THIP", ("THIP", "MER", "71-03")),
+    ("THIP MER - 73-02", "THIP", ("THIP", "MER", "73-02")),
+    ("THIP MHO - 40-09", "THIP", ("THIP", "MHO", "40-09")),
+    ("THIP NAS - 43-10", "THIP", ("THIP", "NAS", "43-10")),
+    ("THIP NAS - 51-08", "THIP", ("THIP", "NAS", "51-08")),
+    ("THIP NYA - 46-20", "THIP", ("THIP", "NYA", "46-20")),
+    ("THIP NYA - 48-23", "THIP", ("THIP", "NYA", "48-23")),
+    ("THIP NYA - 50-24", "THIP", ("THIP", "NYA", "50-24")),
+    ("THIP PUL - 24-17", "THIP", ("THIP", "PUL", "24-17")),
+    ("THIP PUL - 26-13", "THIP", ("THIP", "PUL", "26-13")),
+    ("THIP PUL - 31-16", "THIP", ("THIP", "PUL", "31-16")),
+    ("THIP SEG - 39-23", "THIP", ("THIP", "SEG", "39-23")),
+    ("THIP SEN - 20", "THIP", ("THIP", "SEN", "20")),
+    ("THIP SEN - 25-07", "THIP", ("THIP", "SEN", "25-07")),
+    ("THIP SUN - 31-02", "THIP", ("THIP", "SUN", "31-02")),
+    ("THIP TAY - 28", "THIP", ("THIP", "TAY", "28")),
+    ("THIP TAY - 50-17", "THIP", ("THIP", "TAY", "50-17")),
+    ("THIP TEB - 67-09", "THIP", ("THIP", "TEB", "67-09")),
+]
+
+
+class TestParserAndEYD(unittest.TestCase):
+    def test_all_57_stations_with_company_metadata(self) -> None:
+        self.assertEqual(len(ALL_57_STATIONS), 57)
+        for name, comp, expected in ALL_57_STATIONS:
+            with self.subTest(station=name):
+                self.assertEqual(parse_station_name(name, company_code=comp), expected)
+
+    def test_fallback_parsing_without_company_metadata(self) -> None:
+        known = {"BAS", "GAN", "JJP", "NJP", "PANP", "PLD", "PTW", "SAM", "SUM", "THIP"}
+        self.assertEqual(
+            parse_station_name("PLDK - D28", known_company_codes=known), ("PLD", "PLDK", "D28")
+        )
+        self.assertEqual(
+            parse_station_name("SUMK - F37", known_company_codes=known), ("SUM", "SUMK", "F37")
+        )
+        self.assertEqual(parse_station_name("GAN4 - Z99"), ("GAN", "GAN4", "Z99"))
+        self.assertEqual(parse_station_name("THIP NEW - 12-34"), ("THIP", "NEW", "12-34"))
+
+    def test_status_thresholds_plain_indonesian(self) -> None:
+        self.assertEqual(STATUS_OFFLINE, "Tidak kirim")
+        self.assertEqual(classify_status(0.0), STATUS_ACTIVE)
+        self.assertEqual(classify_status(3.0), STATUS_ACTIVE)
+        self.assertEqual(classify_status(3.01), STATUS_LATE)
+        self.assertEqual(classify_status(24.0), STATUS_LATE)
+        self.assertEqual(classify_status(24.01), STATUS_OFFLINE)
+        self.assertEqual(classify_status(None), STATUS_OFFLINE)
+
+    def test_eyd_date_time_decimal_and_duration_formatting(self) -> None:
+        dt = datetime(2026, 12, 11, 7, 5, tzinfo=WIB)
+        self.assertEqual(format_date_id(dt), "11 Desember 2026")
+        self.assertEqual(format_datetime_id(dt), "11 Desember 2026 pukul 07.05 WIB")
+        self.assertEqual(format_decimal_id(-36.6), "-36,6")
+        self.assertEqual(format_percent_id(94.3), "94,3%")
+        self.assertEqual(format_percent_id(100.0), "100%")
+        self.assertEqual(format_duration_id(None), "Belum ada data")
+        self.assertEqual(format_duration_id(0.0), "Baru saja")
+        self.assertEqual(format_duration_id(0.5), "30 menit")
+        self.assertEqual(format_duration_id(6.0), "6 jam")
+        self.assertEqual(format_duration_id(31.0), "1 hari 7 jam")
+        self.assertEqual(format_duration_id(48.0), "2 hari")
+
+
+class TestStateDiffAndRedesignedReports(unittest.TestCase):
+    def _sample_readings(self, check_dt: datetime) -> list[StationReading]:
+        return [
+            StationReading(
+                meta=StationMeta("BAS - A07", "1001", "Kalbar", "BAS", "BAS - Bumi Alam Sentosa"),
+                last_timestamp_wib=check_dt - timedelta(hours=1),
+                last_value_cm=-41.3,
+                source_window="7d",
+            ),
+            StationReading(
+                meta=StationMeta("THIP TAY - 28", "1002", "Riau", "THIP", "THIP - Tabung Haji"),
+                last_timestamp_wib=check_dt - timedelta(hours=6),
+                last_value_cm=-44.8,
+                source_window="7d",
+            ),
+            StationReading(
+                meta=StationMeta("THIP EBO - 75-11", "1003", "Riau", "THIP", "THIP - Tabung Haji"),
+                last_timestamp_wib=check_dt - timedelta(days=10),
+                last_value_cm=-36.6,
+                source_window="all_time",
+            ),
+            StationReading(
+                meta=StationMeta("PLDK - D28", "1004", "Kalbar", "PLD", "PLD - Putra Lirik Domas"),
+                last_timestamp_wib=None,
+                last_value_cm=None,
+                source_window="never",
+            ),
+        ]
+
+    def test_daily_state_diff_and_legacy_offline_migration(self) -> None:
+        check_dt = datetime(2026, 12, 12, 7, 0, tzinfo=WIB)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = Path(tmpdir) / "last_run_state.json"
+            rows_day1 = build_report_rows(
+                check_dt - timedelta(days=1), self._sample_readings(check_dt - timedelta(days=1))
+            )
+            apply_daily_diff(rows_day1, state_file)
+            self.assertTrue(all(r.change_label == "Data pertama" for r in rows_day1))
+            save_current_state(rows_day1, check_dt - timedelta(days=1), state_file)
+
+            # Simulate legacy "Offline" status in state file to ensure seamless migration
+            raw = json.loads(state_file.read_text(encoding="utf-8"))
+            raw["stations"]["THIP EBO - 75-11"]["status"] = "Offline"
+            state_file.write_text(json.dumps(raw), encoding="utf-8")
+
+            day2_readings = [
+                StationReading(
+                    meta=StationMeta("BAS - A07", "1001", "Kalbar", "BAS", "BAS"),
+                    last_timestamp_wib=check_dt - timedelta(hours=30),
+                    last_value_cm=-41.3,
+                    source_window="7d",
+                ),
+                StationReading(
+                    meta=StationMeta("THIP TAY - 28", "1002", "Riau", "THIP", "THIP"),
+                    last_timestamp_wib=check_dt - timedelta(hours=1),
+                    last_value_cm=-44.8,
+                    source_window="7d",
+                ),
+                StationReading(
+                    meta=StationMeta("THIP EBO - 75-11", "1003", "Riau", "THIP", "THIP"),
+                    last_timestamp_wib=check_dt - timedelta(days=11),
+                    last_value_cm=-36.6,
+                    source_window="all_time",
+                ),
+                StationReading(
+                    meta=StationMeta("SUMK - F37", "1005", "Kalbar", "SUM", "SUM"),
+                    last_timestamp_wib=check_dt - timedelta(hours=1),
+                    last_value_cm=-13.4,
+                    source_window="7d",
+                ),
+            ]
+            rows_day2 = build_report_rows(check_dt, day2_readings)
+            highlights = apply_daily_diff(rows_day2, state_file)
+            by_name = {r.station_name: r.change_label for r in rows_day2}
+            self.assertEqual(by_name["BAS - A07"], "Baru tidak kirim")
+            self.assertEqual(by_name["THIP TAY - 28"], "Kembali aktif")
+            self.assertEqual(by_name["THIP EBO - 75-11"], "Masih tidak kirim")
+            self.assertEqual(by_name["SUMK - F37"], "Alat baru")
+            self.assertEqual(len(highlights["newly_offline"]), 1)
+            self.assertEqual(len(highlights["recovered"]), 1)
+
+    def test_subjects_for_all_states_and_windows_safety(self) -> None:
+        check_dt = datetime(2026, 12, 12, 7, 0, tzinfo=WIB)
+        # 0 problems
+        healthy_rows = build_report_rows(
+            check_dt,
+            [
+                StationReading(
+                    meta=StationMeta("BAS - A07", "1001", "Kalbar", "BAS", "BAS"),
+                    last_timestamp_wib=check_dt - timedelta(hours=1),
+                    last_value_cm=-41.3,
+                    source_window="7d",
+                )
+            ],
+        )
+        self.assertEqual(
+            build_report_subject(check_dt, healthy_rows),
+            "Semua 1 alat TMAT aktif (12 Desember 2026)",
+        )
+
+        # 2 offline only -> names included in subject
+        two_off = build_report_rows(
+            check_dt,
+            [
+                StationReading(
+                    meta=StationMeta("THIP EBO - 75-11", "1003", "Riau", "THIP", "THIP"),
+                    last_timestamp_wib=check_dt - timedelta(days=4),
+                    last_value_cm=-36.6,
+                    source_window="7d",
+                ),
+                StationReading(
+                    meta=StationMeta("THIP BEL - 49-33", "1004", "Riau", "THIP", "THIP"),
+                    last_timestamp_wib=check_dt - timedelta(days=2),
+                    last_value_cm=-44.9,
+                    source_window="7d",
+                ),
+            ],
+        )
+        self.assertEqual(
+            build_report_subject(check_dt, two_off),
+            "2 alat TMAT tidak kirim: THIP EBO 75-11, THIP BEL 49-33 (12 Desember 2026)",
+        )
+
+        # >3 problems -> counts summary
+        many_prob = build_report_rows(
+            check_dt,
+            [
+                StationReading(
+                    meta=StationMeta(f"THIP EBO - 7{i}", f"200{i}", "Riau", "THIP", "THIP"),
+                    last_timestamp_wib=check_dt - timedelta(days=3),
+                    last_value_cm=-30.0,
+                    source_window="7d",
+                )
+                for i in range(4)
+            ],
+        )
+        self.assertEqual(
+            build_report_subject(check_dt, many_prob),
+            "4 alat TMAT perlu dicek: 4 tidak kirim (12 Desember 2026)",
+        )
+
+        err_subj = build_error_subject(check_dt)
+        self.assertEqual(err_subj, "Data TMAT Netra360 gagal diambil (12 Desember 2026)")
+        for bad_char in ('"', "%", "&", "|", "<", ">", "\u2014"):
+            self.assertNotIn(bad_char, err_subj)
+        self.assertEqual(
+            sanitize_windows_subject('Test "50%" — & <ok>'), "Test '50 persen' - - -ok-"
+        )
+
+    def test_redesigned_html_priority_top_links_eyd_and_excel(self) -> None:
+        check_dt = datetime(2026, 12, 12, 7, 0, tzinfo=WIB)
+        rows = build_report_rows(check_dt, self._sample_readings(check_dt))
+        highlights = {"newly_offline": [rows[0]], "newly_late": [], "recovered": []}
+
+        html_body = build_email_html(
+            check_time_wib=check_dt,
+            rows=rows,
+            highlights=highlights,
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            active_max_hours=3.0,
+            late_max_hours=24.0,
+            base_url="https://datalab.netra360.id",
+            org_id="19",
+        )
+        self.assertNotIn("\u2014", html_body)
+        self.assertIn("Pantauan TMAT pagi", html_body)
+        self.assertIn("12 Desember 2026 pukul 07.00 WIB", html_body)
+        self.assertIn("Cek baterai dan sinyal", html_body)
+        self.assertIn("tmat-single-view?orgId=19&amp;var-station=1003", html_body)
+        self.assertIn("-36,6 cm", html_body)
+        self.assertIn("(&gt;7 hari)", html_body)
+        self.assertIn("mso-hide:all", html_body)
+        self.assertNotIn("overflow:hidden;\">\n      <header", html_body)
+        self.assertIn(".btn-late:active", html_body)
+
+        # Verify concise delta labels without repeating status word
+        rows_delta = build_report_rows(check_dt, self._sample_readings(check_dt))
+        for r in rows_delta:
+            if r.station_name == "THIP EBO - 75-11":
+                r.change_label = "Masih tidak kirim"
+            elif r.station_name == "THIP TAY - 28":
+                r.change_label = "Baru terlambat"
+        delta_html = build_email_html(
+            check_time_wib=datetime(2026, 12, 12, 17, 15, tzinfo=WIB),
+            rows=rows_delta,
+            highlights={"newly_offline": [], "newly_late": [], "recovered": []},
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            active_max_hours=3.0,
+            late_max_hours=24.0,
+        )
+        self.assertIn("Pantauan TMAT sore", delta_html)
+        self.assertIn("Sejak kemarin", delta_html)
+        self.assertIn("Baru hari ini", delta_html)
+        self.assertNotIn("Masih tidak kirim", delta_html)
+
+        # Verify problem section appears BEFORE PT summary and full table
+        pos_problem = html_body.index("3 alat perlu dicek")
+        pos_pt = html_body.index("Ringkasan per PT")
+        pos_all = html_body.index("Semua alat terpantau")
+        self.assertLess(pos_problem, pos_pt)
+        self.assertLess(pos_pt, pos_all)
+
+        # Verify healthy empty state
+        healthy_only = [r for r in rows if r.status == STATUS_ACTIVE]
+        healthy_html = build_email_html(
+            check_time_wib=check_dt,
+            rows=healthy_only,
+            highlights={"newly_offline": [], "newly_late": [], "recovered": []},
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            active_max_hours=3.0,
+            late_max_hours=24.0,
+        )
+        self.assertNotIn("\u2014", healthy_html)
+        self.assertIn("Semua 1 alat mengirim data", healthy_html)
+        self.assertIn("Tidak ada alat yang perlu dicek hari ini.", healthy_html)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx_path = Path(tmpdir) / "Laporan_TMAT_2026-12-12.xlsx"
+            build_excel_report(xlsx_path, rows)
+            wb = load_workbook(xlsx_path)
+            self.assertEqual(wb.sheetnames, ["Alat Bermasalah", "Semua Alat", "Rekap per PT"])
+            self.assertEqual(wb["Alat Bermasalah"].max_row, 4)
+            self.assertEqual(wb["Semua Alat"].max_row, 5)
+            self.assertEqual(wb["Rekap per PT"].max_row, 4)
+            self.assertEqual(wb["Alat Bermasalah"].cell(row=2, column=7).value, "Tidak kirim")
+
+    def test_retry_failure_and_error_report(self) -> None:
+        client = NetraClient(
+            base_url="https://invalid.local",
+            org_id="19",
+            dashboard_uid="tmat-kpn-multi",
+            username="u",
+            password="p",
+            max_retries=3,
+            retry_backoff=(0, 0, 0),
+        )
+        attempts = {"count": 0}
+
+        def failing_login():
+            attempts["count"] += 1
+            raise ConnectionError("Simulated timeout")
+
+        with patch.object(client, "_create_authenticated_session", side_effect=failing_login):
+            with self.assertRaises(RuntimeError):
+                client.fetch_all_stations()
+        self.assertEqual(attempts["count"], 3)
+
+        err_html = build_error_html(
+            datetime(2026, 12, 12, 7, 0, tzinfo=WIB),
+            "Simulated timeout",
+            "https://datalab.netra360.id",
+            3,
+            schedule_time_label="05.50 WIB",
+        )
+        self.assertIn("Simulated timeout", err_html)
+        self.assertIn("pukul 05.50 WIB", err_html)
+        self.assertIn("Pertama,", err_html)
+        self.assertIn("Kedua,", err_html)
+        self.assertIn("Ketiga,", err_html)
+        self.assertNotIn("\u2014", err_html)
+
+    def test_smtp_sender_display_name_attachment_and_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx = Path(tmpdir) / "sample.xlsx"
+            xlsx.write_bytes(b"PK\x03\x04dummy")
+            attempts = {"count": 0}
+            sent_calls: list[tuple] = []
+
+            class FakeSMTP:
+                def __init__(self, host, port, timeout=30):
+                    self.host = host
+                    self.port = port
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+                def starttls(self):
+                    pass
+
+                def login(self, user, password):
+                    attempts["count"] += 1
+                    if attempts["count"] == 1:
+                        raise ConnectionError("Transient SMTP error")
+
+                def send_message(self, msg, from_addr=None, to_addrs=None):
+                    sent_calls.append((msg, from_addr, to_addrs))
+
+            with patch("src.smtp_sender.smtplib.SMTP", FakeSMTP):
+                send_via_smtp(
+                    host="smtp.gmail.com",
+                    port=587,
+                    user="peta.indonesia.off@gmail.com",
+                    password="app-password",
+                    sender="Pantauan TMAT Netra360 <peta.indonesia.off@gmail.com>",
+                    to_addrs=["a@example.com"],
+                    cc_addrs=["b@example.com"],
+                    subject="Tes SMTP",
+                    html_body="<p>Halo</p>",
+                    attachment_path=xlsx,
+                    plain_body="Halo plain",
+                    max_retries=2,
+                    retry_delay=0,
+                )
+
+            self.assertEqual(attempts["count"], 2)
+            self.assertEqual(len(sent_calls), 1)
+            msg, envelope_from, recipients = sent_calls[0]
+            self.assertEqual(envelope_from, "peta.indonesia.off@gmail.com")
+            self.assertEqual(msg["From"], "Pantauan TMAT Netra360 <peta.indonesia.off@gmail.com>")
+            self.assertEqual(recipients, ["a@example.com", "b@example.com"])
+            attachments = list(msg.iter_attachments())
+            self.assertEqual(len(attachments), 1)
+            self.assertEqual(attachments[0].get_filename(), "sample.xlsx")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(tmat_report, "PROJECT_ROOT", Path(tmpdir)), patch.object(
+                NetraClient, "fetch_all_stations", side_effect=RuntimeError("API down")
+            ):
+                summary = tmat_report.run_report(no_save_state=True, to_override="test@example.com")
+                self.assertEqual(summary["status"], "error")
+                self.assertIsNone(summary["xlsx_path"])
+                self.assertTrue(Path(summary["html_path"]).exists())
+                self.assertTrue(Path(summary["summary_path"]).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

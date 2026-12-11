@@ -1,0 +1,742 @@
+from __future__ import annotations
+
+import html
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+from src.parser import (
+    STATUS_ACTIVE,
+    STATUS_LATE,
+    STATUS_OFFLINE,
+    StationReportRow,
+    build_single_view_url,
+    format_date_id,
+    format_datetime_id,
+    format_decimal_id,
+    format_percent_id,
+    time_of_day_period_id,
+)
+
+BODY_FONT_STACK = "-apple-system,BlinkMacSystemFont,Roboto,'Segoe UI',Arial,Helvetica,sans-serif"
+MONO_FONT_STACK = "'SFMono-Regular',Menlo,Consolas,'Roboto Mono',monospace"
+
+EMAIL_STYLE_BLOCK = """
+  <style>
+    ::selection { background-color: #D8ECE3; color: #14332B; }
+    a[href] { cursor: pointer; text-underline-offset: 3px; }
+    a[href]:focus-visible { outline: 3px solid #14332B; outline-offset: 2px; }
+    .btn-alert:hover { background-color: #7F1D1D !important; text-decoration: underline !important; }
+    .btn-alert:active { background-color: #6B1616 !important; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25) !important; }
+    .btn-late:hover { background-color: #78350F !important; text-decoration: underline !important; }
+    .btn-late:active { background-color: #5C280B !important; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25) !important; }
+    .btn-primary:hover { background-color: #0F2721 !important; text-decoration: underline !important; }
+    .btn-primary:active { background-color: #0B1D18 !important; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25) !important; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @media (max-width: 600px) {
+      .outer-pad { padding: 8px !important; }
+      .header-pad { padding: 16px 16px 14px 16px !important; }
+      .band-pad { padding: 16px !important; }
+      .section-pad { padding: 20px 16px 18px 16px !important; }
+      .footer-pad { padding: 16px !important; }
+      .stack-col { display: block !important; width: 100% !important; text-align: left !important; padding-left: 0 !important; }
+      .stack-cta { padding-top: 10px !important; }
+      .alert-duration { font-size: 18px !important; }
+      .compact-cell { padding: 8px 5px !important; }
+      .status-badge { padding: 2px 6px !important; font-size: 11px !important; }
+      .btn-full-mobile { display: block !important; width: 100% !important; text-align: center !important; }
+    }
+  </style>
+"""
+
+
+def sanitize_windows_subject(subject: str) -> str:
+    """Keep subject safe for Windows cmd shims and free of em dashes."""
+    cleaned = subject.replace("\u2014", "-").replace("\u2013", "-")
+    cleaned = cleaned.replace('"', "'").replace("%", " persen")
+    cleaned = re.sub(r"[&|<>]", "-", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def build_pt_summary(rows: list[StationReportRow]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in rows:
+        key = (row.region, row.pt)
+        if key not in grouped:
+            grouped[key] = {
+                "region": row.region,
+                "pt": row.pt,
+                "total": 0,
+                "aktif": 0,
+                "terlambat": 0,
+                "tidak_kirim": 0,
+            }
+        entry = grouped[key]
+        entry["total"] += 1
+        if row.status == STATUS_ACTIVE:
+            entry["aktif"] += 1
+        elif row.status == STATUS_LATE:
+            entry["terlambat"] += 1
+        else:
+            entry["tidak_kirim"] += 1
+
+    summary = list(grouped.values())
+    for item in summary:
+        total = item["total"]
+        item["pct_aktif"] = round((item["aktif"] / total) * 100.0, 1) if total else 0.0
+    summary.sort(key=lambda x: (-x["tidak_kirim"], -x["terlambat"], x["region"], x["pt"]))
+    return summary
+
+
+def get_problem_rows(rows: list[StationReportRow]) -> list[StationReportRow]:
+    problems = [r for r in rows if r.status in (STATUS_OFFLINE, STATUS_LATE)]
+    problems.sort(
+        key=lambda r: (
+            0 if r.status == STATUS_OFFLINE else 1,
+            -(r.age_hours if r.age_hours is not None else 1e9),
+            r.pt,
+            r.estate,
+            r.block,
+        )
+    )
+    return problems
+
+
+def build_report_subject(check_time_wib: datetime, rows: list[StationReportRow]) -> str:
+    date_id = format_date_id(check_time_wib)
+    problems = get_problem_rows(rows)
+    offline_cnt = sum(1 for r in problems if r.status == STATUS_OFFLINE)
+    late_cnt = sum(1 for r in problems if r.status == STATUS_LATE)
+
+    if not problems:
+        raw = f"Semua {len(rows)} alat TMAT aktif ({date_id})"
+    elif len(problems) <= 3:
+        block_names = ", ".join(r.subject_code for r in problems)
+        if offline_cnt > 0 and late_cnt == 0:
+            raw = f"{offline_cnt} alat TMAT tidak kirim: {block_names} ({date_id})"
+        elif late_cnt > 0 and offline_cnt == 0:
+            raw = f"{late_cnt} alat TMAT terlambat: {block_names} ({date_id})"
+        else:
+            raw = f"{len(problems)} alat TMAT perlu dicek: {block_names} ({date_id})"
+    else:
+        parts = []
+        if offline_cnt:
+            parts.append(f"{offline_cnt} tidak kirim")
+        if late_cnt:
+            parts.append(f"{late_cnt} terlambat")
+        raw = f"{len(problems)} alat TMAT perlu dicek: {', '.join(parts)} ({date_id})"
+
+    return sanitize_windows_subject(raw)
+
+
+def build_error_subject(check_time_wib: datetime) -> str:
+    date_id = format_date_id(check_time_wib)
+    return sanitize_windows_subject(f"Data TMAT Netra360 gagal diambil ({date_id})")
+
+
+def _status_badge_html(status: str) -> str:
+    if status == STATUS_OFFLINE:
+        style = "background-color:#FEE2E2;color:#991B1B;border:1px solid #991B1B;"
+    elif status == STATUS_LATE:
+        style = "background-color:#FEF3C7;color:#78350F;border:1px solid #B45309;"
+    else:
+        style = "background-color:#DCFCE7;color:#14532D;border:1px solid #14532D;"
+    return (
+        f'<span class="status-badge" style="display:inline-block;padding:2px 8px;border-radius:4px;'
+        f'font-size:12px;font-weight:700;line-height:1.4;white-space:nowrap;{style}">'
+        f"{html.escape(status)}</span>"
+    )
+
+
+def _change_tag_html(change_label: str, is_offline: bool) -> str:
+    """Render concise delta indicator without repeating the status word."""
+    sub_color = "#451A1A" if is_offline else "#451A03"
+    if change_label in ("Baru tidak kirim", "Baru terlambat"):
+        bg = "#991B1B" if is_offline else "#92400E"
+        return (
+            f'<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:4px;'
+            f'background-color:{bg};color:#FFFFFF;font-size:11px;font-weight:700;'
+            f'line-height:1.4;white-space:nowrap;">Baru hari ini</span>'
+        )
+    if change_label == "Membaik":
+        return (
+            '<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:4px;'
+            'background-color:#14532D;color:#FFFFFF;font-size:11px;font-weight:700;'
+            'line-height:1.4;white-space:nowrap;">Membaik</span>'
+        )
+    if change_label in ("Masih tidak kirim", "Masih terlambat"):
+        return (
+            f'<span style="display:inline-block;margin-left:8px;font-size:12px;font-weight:600;color:{sub_color};">'
+            "Sejak kemarin</span>"
+        )
+    if change_label == "Alat baru":
+        return (
+            f'<span style="display:inline-block;margin-left:8px;font-size:12px;font-weight:600;color:{sub_color};">'
+            "Alat baru</span>"
+        )
+    return ""
+
+
+def _build_preheader_text(
+    problem_rows: list[StationReportRow],
+    aktif_cnt: int,
+    total_cnt: int,
+) -> str:
+    if not problem_rows:
+        return f"Semua {total_cnt} alat TMAT aktif mengirim data. Tidak ada blok yang perlu dicek hari ini."
+    snippets = []
+    for row in problem_rows[:3]:
+        if row.last_timestamp_wib is None:
+            snippets.append(f"{row.subject_code} (belum ada data)")
+        else:
+            prefix = "berhenti" if row.status == STATUS_OFFLINE else "terlambat"
+            snippets.append(f"{row.subject_code} ({prefix} {row.duration_text})")
+    extra = f" dan {len(problem_rows) - 3} alat lain" if len(problem_rows) > 3 else ""
+    return f"{', '.join(snippets)}{extra}. {aktif_cnt} dari {total_cnt} alat aktif."
+
+
+def _render_problem_headline(offline_cnt: int, late_cnt: int) -> tuple[str, str]:
+    total_prob = offline_cnt + late_cnt
+    if offline_cnt > 0 and late_cnt == 0:
+        heading = f"{offline_cnt} alat berhenti mengirim data"
+        intro = "Periksa baterai, panel surya, atau sinyal pada blok berikut."
+    elif late_cnt > 0 and offline_cnt == 0:
+        heading = f"{late_cnt} alat terlambat mengirim data"
+        intro = "Pantau pengiriman berikutnya atau cek sinyal pada blok berikut."
+    else:
+        heading = f"{total_prob} alat perlu dicek: {offline_cnt} tidak kirim, {late_cnt} terlambat"
+        intro = "Alat yang berhenti paling lama ditampilkan lebih dulu. Periksa baterai, panel surya, atau sinyal pada blok berikut."
+    return heading, intro
+
+
+def _render_problem_band(
+    problem_rows: list[StationReportRow],
+    total_cnt: int,
+    active_max_hours: float,
+    base_url: str,
+    org_id: str,
+) -> str:
+    if not problem_rows:
+        return (
+            '<section class="band-pad" style="background-color:#ECFDF5;'
+            'border-top:3px solid #14532D;border-bottom:1px solid #A7F3D0;padding:20px 24px;">'
+            f'<h2 style="margin:0 0 6px 0;font-size:18px;font-weight:700;color:#14532D;">'
+            f"Semua {total_cnt} alat mengirim data</h2>"
+            f'<p style="margin:0;font-size:14px;color:#14532D;line-height:1.5;">'
+            f"Seluruh sensor mengirim data dalam {active_max_hours:g} jam terakhir. "
+            "Tidak ada alat yang perlu dicek hari ini.</p>"
+            "</section>"
+        )
+
+    offline_cnt = sum(1 for r in problem_rows if r.status == STATUS_OFFLINE)
+    late_cnt = sum(1 for r in problem_rows if r.status == STATUS_LATE)
+    has_offline = offline_cnt > 0
+
+    band_bg = "#FEF2F2" if has_offline else "#FFFBEB"
+    band_top = "#991B1B" if has_offline else "#B45309"
+    band_border = "#FECACA" if has_offline else "#FDE68A"
+    heading_color = "#991B1B" if has_offline else "#78350F"
+    sub_color = "#451A1A" if has_offline else "#451A03"
+    heading_text, intro_text = _render_problem_headline(offline_cnt, late_cnt)
+
+    item_blocks: list[str] = []
+    for idx, row in enumerate(problem_rows):
+        row_sep = (
+            f"border-top:1px solid {band_border};padding-top:16px;margin-top:16px;"
+            if idx > 0
+            else ""
+        )
+        is_off = row.status == STATUS_OFFLINE
+        dur_color = "#991B1B" if is_off else "#78350F"
+        btn_bg = "#991B1B" if is_off else "#92400E"
+        btn_cls = "btn-alert btn-full-mobile" if is_off else "btn-late btn-full-mobile"
+
+        if row.last_timestamp_wib is None:
+            dur_line = "Belum ada data"
+            last_time_val = "belum ada data"
+            extra_win = ""
+        else:
+            prefix_dur = "Berhenti" if is_off else "Terlambat"
+            dur_line = f"{prefix_dur} {row.duration_text}"
+            last_time_val = row.last_timestamp_str
+            extra_win = " (>7 hari)" if row.source_window == "all_time" else ""
+
+        tmat_text = (
+            f"{format_decimal_id(row.last_value_cm)} cm"
+            if row.last_value_cm is not None
+            else "tidak ada"
+        )
+        single_url = build_single_view_url(base_url, org_id, row.imei)
+        aria_lbl = f"Cek baterai dan sinyal untuk {row.location_label} di Netra360"
+
+        item_blocks.append(
+            f'<div style="{row_sep}">'
+            '<table role="presentation" style="width:100%;border-collapse:collapse;">'
+            "<tr>"
+            '<td class="stack-col" style="vertical-align:top;padding:0;text-align:left;">'
+            '<div style="margin-bottom:6px;">'
+            f'<span style="font-size:17px;font-weight:700;color:#111827;line-height:1.3;">{html.escape(row.location_label)}</span>'
+            f'<span style="font-size:13px;color:{sub_color};margin-left:6px;">({html.escape(row.region)})</span>'
+            "</div>"
+            '<div style="margin-bottom:8px;">'
+            f"{_status_badge_html(row.status)}{_change_tag_html(row.change_label, is_off)}"
+            "</div>"
+            f'<div style="font-size:13px;color:{sub_color};line-height:1.6;">'
+            f'Terakhir kirim: <span class="tabular" style="font-family:{MONO_FONT_STACK};font-size:12px;color:#111827;">'
+            f"{html.escape(last_time_val)}{html.escape(extra_win)}</span><br>"
+            f'TMAT terakhir: <span class="tabular" style="font-family:{MONO_FONT_STACK};font-size:13px;font-weight:700;color:#111827;">'
+            f"{html.escape(tmat_text)}</span>"
+            "</div>"
+            "</td>"
+            '<td class="stack-col stack-cta" style="vertical-align:middle;text-align:right;padding:0 0 0 16px;width:220px;">'
+            f'<div class="alert-duration tabular" style="font-size:20px;font-weight:700;color:{dur_color};line-height:1.25;margin-bottom:10px;">'
+            f"{html.escape(dur_line)}"
+            "</div>"
+            f'<a href="{html.escape(single_url)}" class="{btn_cls}" '
+            f'aria-label="{html.escape(aria_lbl)}" '
+            f'style="display:inline-block;min-height:44px;box-sizing:border-box;padding:11px 16px;'
+            f'background-color:{btn_bg};color:#FFFFFF;text-decoration:none;border-radius:6px;'
+            f'font-size:14px;font-weight:700;line-height:22px;white-space:nowrap;cursor:pointer;">'
+            "Cek baterai dan sinyal</a>"
+            "</td>"
+            "</tr>"
+            "</table>"
+            "</div>"
+        )
+
+    return (
+        f'<section class="band-pad" style="background-color:{band_bg};'
+        f'border-top:3px solid {band_top};border-bottom:1px solid {band_border};padding:20px 24px;">'
+        f'<h2 style="margin:0 0 6px 0;font-size:18px;font-weight:700;color:{heading_color};">'
+        f"{html.escape(heading_text)}</h2>"
+        f'<p style="margin:0 0 16px 0;font-size:14px;color:{sub_color};line-height:1.5;">'
+        f"{html.escape(intro_text)}</p>"
+        f'{"".join(item_blocks)}'
+        "</section>"
+    )
+
+
+def _render_recovered_strip(recovered: list[StationReportRow]) -> str:
+    if not recovered:
+        return ""
+    names = ", ".join(r.subject_code for r in recovered)
+    return (
+        '<section class="band-pad" style="background-color:#ECFDF5;'
+        'border-bottom:1px solid #A7F3D0;padding:12px 24px;">'
+        '<p style="margin:0;font-size:13px;color:#14532D;line-height:1.5;">'
+        f"<strong>Kembali aktif sejak kemarin ({len(recovered)} alat):</strong> {html.escape(names)}."
+        "</p></section>"
+    )
+
+
+def _render_summary_sentence(
+    total_cnt: int,
+    aktif_cnt: int,
+    late_cnt: int,
+    offline_cnt: int,
+) -> str:
+    late_part = f"<strong>{late_cnt} terlambat</strong>" if late_cnt > 0 else "0 terlambat"
+    off_part = f"<strong>{offline_cnt} tidak kirim</strong>" if offline_cnt > 0 else "0 tidak kirim"
+    return f"Dari {total_cnt} alat terpantau: {aktif_cnt} aktif, {late_part}, dan {off_part}."
+
+
+def build_email_html(
+    check_time_wib: datetime,
+    rows: list[StationReportRow],
+    highlights: dict[str, list[StationReportRow]],
+    dashboard_url: str,
+    active_max_hours: float,
+    late_max_hours: float,
+    base_url: str = "https://datalab.netra360.id",
+    org_id: str = "19",
+) -> str:
+    total_cnt = len(rows)
+    aktif_cnt = sum(1 for r in rows if r.status == STATUS_ACTIVE)
+    late_cnt = sum(1 for r in rows if r.status == STATUS_LATE)
+    offline_cnt = sum(1 for r in rows if r.status == STATUS_OFFLINE)
+
+    pt_summary = build_pt_summary(rows)
+    problem_rows = get_problem_rows(rows)
+    checked_str = format_datetime_id(check_time_wib)
+    period = time_of_day_period_id(check_time_wib)
+    header_title = f"Pantauan TMAT {period}"
+    preheader = _build_preheader_text(problem_rows, aktif_cnt, total_cnt)
+
+    pt_rows_html: list[str] = []
+    for idx, item in enumerate(pt_summary):
+        bg = "#FFFFFF" if idx % 2 == 0 else "#F9FAFB"
+        off_style = "font-weight:700;color:#991B1B;" if item["tidak_kirim"] > 0 else "color:#4B5563;"
+        late_style = "font-weight:700;color:#78350F;" if item["terlambat"] > 0 else "color:#4B5563;"
+        pt_rows_html.append(
+            f'<tr style="background-color:{bg};">'
+            '<td class="compact-cell" style="padding:9px 8px;border-bottom:1px solid #E5E7EB;color:#111827;">'
+            f'<div style="font-size:13px;font-weight:700;">{html.escape(item["pt"])}</div>'
+            f'<div style="font-size:11px;color:#4B5563;">{html.escape(item["region"])}</div>'
+            "</td>"
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;color:#14532D;font-weight:600;">{item["aktif"]}</td>'
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{late_style}">{item["terlambat"]}</td>'
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{off_style}">{item["tidak_kirim"]}</td>'
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:right;font-size:13px;color:#111827;">{html.escape(format_percent_id(item["pct_aktif"]))}</td>'
+            "</tr>"
+        )
+
+    all_rows_html: list[str] = []
+    for idx, row in enumerate(rows):
+        if row.status == STATUS_OFFLINE:
+            row_bg = "#FEF2F2"
+            sub_col = "#451A1A"
+            row_border = "#FECACA"
+        elif row.status == STATUS_LATE:
+            row_bg = "#FFFBEB"
+            sub_col = "#451A03"
+            row_border = "#FDE68A"
+        else:
+            row_bg = "#FFFFFF" if idx % 2 == 0 else "#F9FAFB"
+            sub_col = "#4B5563"
+            row_border = "#E5E7EB"
+
+        tmat_cell = (
+            f"{format_decimal_id(row.last_value_cm)} cm"
+            if row.last_value_cm is not None
+            else "-"
+        )
+        time_html = html.escape(row.last_timestamp_compact)
+        if row.source_window == "all_time" and row.last_timestamp_wib is not None:
+            time_html += (
+                f'<br><span style="font-family:{BODY_FONT_STACK};font-size:11px;color:{sub_col};">'
+                "(&gt;7 hari)</span>"
+            )
+
+        unit_escaped = html.escape(row.compact_unit_label)
+        block_escaped = html.escape(row.block)
+        region_escaped = html.escape(row.region)
+
+        all_rows_html.append(
+            f'<tr style="background-color:{row_bg};">'
+            f'<td class="compact-cell" style="padding:9px 8px;border-bottom:1px solid {row_border};color:#111827;">'
+            f'<div style="font-size:13px;font-weight:700;line-height:1.35;white-space:nowrap;">{unit_escaped}</div>'
+            f'<div style="font-size:12px;color:#111827;line-height:1.35;">'
+            f'<span style="white-space:nowrap;font-weight:600;">Blok&nbsp;{block_escaped}</span> '
+            f'<span style="font-size:11px;color:{sub_col};white-space:nowrap;">({region_escaped})</span></div>'
+            "</td>"
+            f'<td class="compact-cell" style="padding:9px 6px;border-bottom:1px solid {row_border};">{_status_badge_html(row.status)}</td>'
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid {row_border};font-family:{MONO_FONT_STACK};font-size:12px;color:#111827;white-space:nowrap;">{time_html}</td>'
+            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid {row_border};text-align:right;font-family:{MONO_FONT_STACK};font-size:12px;color:#111827;white-space:nowrap;">{html.escape(tmat_cell)}</td>'
+            "</tr>"
+        )
+
+    problem_band = _render_problem_band(
+        problem_rows=problem_rows,
+        total_cnt=total_cnt,
+        active_max_hours=active_max_hours,
+        base_url=base_url,
+        org_id=org_id,
+    )
+    recovered_strip = _render_recovered_strip(highlights.get("recovered") or [])
+    summary_sentence = _render_summary_sentence(total_cnt, aktif_cnt, late_cnt, offline_cnt)
+
+    return f"""<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{html.escape(header_title)}, {html.escape(format_date_id(check_time_wib))}</title>
+{EMAIL_STYLE_BLOCK}
+</head>
+<body style="margin:0;padding:0;background-color:#EFF2F0;font-family:{BODY_FONT_STACK};color:#111827;line-height:1.5;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">{html.escape(preheader)}</div>
+  <div class="outer-pad" style="padding:16px;">
+    <main style="max-width:680px;margin:0 auto;background-color:#FFFFFF;border:1px solid #D1D9D4;border-radius:8px;">
+      <header class="header-pad" style="background-color:#14332B;color:#FFFFFF;padding:18px 24px 16px 24px;border-radius:7px 7px 0 0;">
+        <h1 style="margin:0;font-size:21px;font-weight:700;line-height:1.25;color:#FFFFFF;">{html.escape(header_title)}</h1>
+        <p class="tabular" style="margin:4px 0 0 0;font-size:13px;color:#D8ECE3;">
+          {html.escape(checked_str)}
+        </p>
+      </header>
+
+      {problem_band}
+      {recovered_strip}
+
+      <section class="section-pad" style="padding:24px 24px 16px 24px;">
+        <p class="tabular" style="margin:0 0 22px 0;font-size:14px;color:#111827;line-height:1.6;">
+          {summary_sentence}
+        </p>
+
+        <h2 style="margin:0 0 10px 0;font-size:16px;font-weight:700;color:#14332B;">Ringkasan per PT</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead>
+            <tr style="border-bottom:2px solid #14332B;color:#111827;text-align:left;">
+              <th class="compact-cell" style="padding:8px 8px;font-size:12px;font-weight:700;">PT</th>
+              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Aktif</th>
+              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Terlambat</th>
+              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Tidak kirim</th>
+              <th class="compact-cell" style="padding:8px 6px;text-align:right;font-size:12px;font-weight:700;">% aktif</th>
+            </tr>
+          </thead>
+          <tbody>
+            {"".join(pt_rows_html)}
+          </tbody>
+        </table>
+
+        <h2 style="margin:28px 0 6px 0;font-size:16px;font-weight:700;color:#14332B;">Semua alat terpantau</h2>
+        <p style="margin:0 0 12px 0;font-size:13px;color:#4B5563;">
+          Diurutkan menurut PT, estate, dan blok. Nomor IMEI dan rincian penuh tersedia pada lampiran Excel.
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+          <thead>
+            <tr style="border-bottom:2px solid #14332B;color:#111827;text-align:left;">
+              <th class="compact-cell" style="padding:8px 8px;font-size:12px;font-weight:700;">Lokasi</th>
+              <th class="compact-cell" style="padding:8px 6px;font-size:12px;font-weight:700;">Status</th>
+              <th class="compact-cell" style="padding:8px 6px;font-size:12px;font-weight:700;">Terakhir kirim</th>
+              <th class="compact-cell" style="padding:8px 6px;text-align:right;font-size:12px;font-weight:700;">TMAT</th>
+            </tr>
+          </thead>
+          <tbody>
+            {"".join(all_rows_html)}
+          </tbody>
+        </table>
+      </section>
+
+      <footer class="footer-pad" style="padding:18px 24px 22px 24px;border-top:1px solid #E5E7EB;background-color:#F9FAFB;border-radius:0 0 7px 7px;">
+        <div style="margin-bottom:14px;">
+          <a href="{html.escape(dashboard_url)}" class="btn-primary btn-full-mobile"
+             style="display:inline-block;min-height:44px;box-sizing:border-box;padding:11px 18px;background-color:#14332B;color:#FFFFFF;text-decoration:none;border-radius:6px;font-size:14px;font-weight:700;line-height:22px;cursor:pointer;">
+            Buka semua alat di Netra360
+          </a>
+        </div>
+        <p style="margin:0 0 6px 0;font-size:12px;color:#4B5563;line-height:1.5;">
+          Batas status: aktif hingga {active_max_hours:g} jam, terlambat lebih dari {active_max_hours:g} hingga {late_max_hours:g} jam, tidak kirim lebih dari {late_max_hours:g} jam.
+        </p>
+        <p style="margin:0;font-size:12px;color:#4B5563;line-height:1.5;">
+          Lampiran Excel memuat 3 lembar kerja: Alat Bermasalah, Semua Alat, dan Rekap per PT. Tanda (&gt;7 hari) menandakan data terakhir diambil dari pencarian mundur di luar rentang 7 hari.
+        </p>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
+"""
+
+
+def build_error_html(
+    check_time_wib: datetime,
+    error_message: str,
+    dashboard_url: str,
+    max_retries: int,
+    schedule_time_label: str = "05.50 WIB",
+) -> str:
+    checked_str = format_datetime_id(check_time_wib)
+    return f"""<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Data TMAT Netra360 gagal diambil, {html.escape(format_date_id(check_time_wib))}</title>
+{EMAIL_STYLE_BLOCK}
+</head>
+<body style="margin:0;padding:0;background-color:#EFF2F0;font-family:{BODY_FONT_STACK};color:#111827;line-height:1.5;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">Pengambilan data TMAT Netra360 gagal setelah {max_retries} percobaan. Buka Netra360 secara manual.</div>
+  <div class="outer-pad" style="padding:16px;">
+    <main style="max-width:640px;margin:0 auto;background-color:#FFFFFF;border:1px solid #FECACA;border-radius:8px;">
+      <header class="header-pad" style="background-color:#991B1B;color:#FFFFFF;padding:18px 24px 16px 24px;border-radius:7px 7px 0 0;">
+        <h1 style="margin:0;font-size:20px;font-weight:700;line-height:1.25;color:#FFFFFF;">Data TMAT Netra360 gagal diambil</h1>
+        <p class="tabular" style="margin:4px 0 0 0;font-size:13px;color:#FEE2E2;">{html.escape(checked_str)}</p>
+      </header>
+
+      <section class="section-pad" style="padding:20px 24px;">
+        <p style="margin:0 0 14px 0;font-size:14px;color:#111827;">
+          Sistem mencoba mengambil data {max_retries} kali pada {html.escape(checked_str)}, tetapi belum berhasil. Laporan belum bisa disusun.
+        </p>
+        <div style="padding:12px 14px;background-color:#FEF2F2;border:1px solid #FECACA;border-radius:6px;font-family:{MONO_FONT_STACK};font-size:12px;color:#451A1A;word-break:break-word;margin-bottom:18px;">
+          {html.escape(error_message)}
+        </div>
+
+        <h2 style="margin:0 0 8px 0;font-size:15px;font-weight:700;color:#111827;">Langkah pengecekan</h2>
+        <p style="margin:0 0 8px 0;font-size:14px;color:#111827;">
+          Pertama, buka Netra360 secara manual untuk memastikan server sedang aktif.
+        </p>
+        <p style="margin:0 0 8px 0;font-size:14px;color:#111827;">
+          Kedua, pastikan akun dan kata sandi di file konfigurasi lokal masih berlaku.
+        </p>
+        <p style="margin:0 0 18px 0;font-size:14px;color:#111827;">
+          Ketiga, periksa koneksi internet pada perangkat yang menjalankan jadwal otomatis.
+        </p>
+
+        <div>
+          <a href="{html.escape(dashboard_url)}" class="btn-primary btn-full-mobile"
+             style="display:inline-block;min-height:44px;box-sizing:border-box;padding:11px 18px;background-color:#14332B;color:#FFFFFF;text-decoration:none;border-radius:6px;font-size:14px;font-weight:700;line-height:22px;cursor:pointer;">
+            Buka Netra360 secara manual
+          </a>
+        </div>
+      </section>
+
+      <footer class="footer-pad" style="padding:14px 24px;border-top:1px solid #E5E7EB;background-color:#F9FAFB;border-radius:0 0 7px 7px;">
+        <p style="margin:0;font-size:12px;color:#4B5563;">
+          Laporan berikutnya akan dicoba kembali sesuai jadwal pukul {html.escape(schedule_time_label)}.
+        </p>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
+"""
+
+
+def _style_worksheet(ws, header_fill_hex: str, freeze_cell: str = "A2") -> None:
+    ws.freeze_panes = freeze_cell
+    ws.auto_filter.ref = ws.dimensions
+
+    header_fill = PatternFill(
+        start_color=header_fill_hex, end_color=header_fill_hex, fill_type="solid"
+    )
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style="thin", color="D1D5DB"),
+        right=Side(style="thin", color="D1D5DB"),
+        top=Side(style="thin", color="D1D5DB"),
+        bottom=Side(style="thin", color="D1D5DB"),
+    )
+
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = thin_border
+    ws.row_dimensions[1].height = 24
+
+    for row_cells in ws.iter_rows(min_row=2):
+        for cell in row_cells:
+            cell.border = thin_border
+            if cell.font.name != "Calibri" or not cell.font.bold:
+                cell.font = Font(name="Calibri", size=10, color="111827")
+            if cell.alignment.horizontal is None:
+                cell.alignment = Alignment(vertical="center")
+
+    for col_idx in range(1, ws.max_column + 1):
+        col_letter = get_column_letter(col_idx)
+        max_len = 0
+        for cell in ws[col_letter]:
+            text = str(cell.value or "")
+            max_len = max(max_len, len(text))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 10), 36)
+
+
+def _write_station_sheet(
+    ws,
+    rows: list[StationReportRow],
+    header_fill_hex: str,
+) -> None:
+    headers = [
+        "No",
+        "Wilayah",
+        "PT",
+        "Estate",
+        "Blok",
+        "Nama stasiun",
+        "Status",
+        "Perubahan",
+        "Terakhir kirim (WIB)",
+        "Lama tidak kirim",
+        "TMAT terakhir (cm)",
+        "Jendela sumber",
+        "IMEI",
+    ]
+    ws.append(headers)
+
+    status_fills = {
+        STATUS_OFFLINE: (
+            PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+            Font(name="Calibri", size=10, bold=True, color="991B1B"),
+        ),
+        STATUS_LATE: (
+            PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+            Font(name="Calibri", size=10, bold=True, color="78350F"),
+        ),
+        STATUS_ACTIVE: (
+            PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+            Font(name="Calibri", size=10, bold=True, color="14532D"),
+        ),
+    }
+
+    for idx, row in enumerate(rows, start=1):
+        ws.append(
+            [
+                idx,
+                row.region,
+                row.pt,
+                row.estate,
+                row.block,
+                row.station_name,
+                row.status,
+                row.change_label,
+                row.last_timestamp_str,
+                row.duration_text,
+                row.last_value_cm,
+                row.source_window,
+                row.imei,
+            ]
+        )
+        excel_row = idx + 1
+        ws.cell(row=excel_row, column=1).alignment = Alignment(horizontal="center", vertical="center")
+        status_cell = ws.cell(row=excel_row, column=7)
+        status_cell.alignment = Alignment(horizontal="center", vertical="center")
+        if row.status in status_fills:
+            fill, font = status_fills[row.status]
+            status_cell.fill = fill
+            status_cell.font = font
+
+        tmat_cell = ws.cell(row=excel_row, column=11)
+        if row.last_value_cm is not None:
+            tmat_cell.number_format = "0.0"
+        tmat_cell.alignment = Alignment(horizontal="right", vertical="center")
+
+    _style_worksheet(ws, header_fill_hex=header_fill_hex)
+
+
+def build_excel_report(
+    output_path: Path,
+    rows: list[StationReportRow],
+) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+
+    ws_problems = wb.active
+    ws_problems.title = "Alat Bermasalah"
+    _write_station_sheet(ws_problems, get_problem_rows(rows), header_fill_hex="991B1B")
+
+    ws_all = wb.create_sheet(title="Semua Alat")
+    _write_station_sheet(ws_all, rows, header_fill_hex="14332B")
+
+    ws_pt = wb.create_sheet(title="Rekap per PT")
+    ws_pt.append(["Wilayah", "PT", "Total alat", "Aktif", "Terlambat", "Tidak kirim", "% aktif"])
+    for item in build_pt_summary(rows):
+        ws_pt.append(
+            [
+                item["region"],
+                item["pt"],
+                item["total"],
+                item["aktif"],
+                item["terlambat"],
+                item["tidak_kirim"],
+                item["pct_aktif"] / 100.0,
+            ]
+        )
+        r_idx = ws_pt.max_row
+        for c in (3, 4, 5, 6):
+            ws_pt.cell(row=r_idx, column=c).alignment = Alignment(
+                horizontal="center", vertical="center"
+            )
+        pct_cell = ws_pt.cell(row=r_idx, column=7)
+        pct_cell.number_format = "0.0%"
+        pct_cell.alignment = Alignment(horizontal="right", vertical="center")
+
+    _style_worksheet(ws_pt, header_fill_hex="14332B")
+
+    wb.save(output_path)
+    return output_path

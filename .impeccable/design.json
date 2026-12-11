@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T17:44:00+07:00",
+  "title": "Design System: Pantauan TMAT Netra360",
+  "extensions": {
+    "colorMeta": {
+      "peat-pine": {
+        "role": "primary",
+        "displayName": "Peat Pine",
+        "canonical": "#14332B",
+        "tonalRamp": ["#091814", "#0F2721", "#14332B", "#1F4F43", "#367364", "#669E8F", "#A6CFC3", "#D8ECE3"]
+      },
+      "signal-crimson": {
+        "role": "primary",
+        "displayName": "Signal Crimson",
+        "canonical": "#991B1B",
+        "tonalRamp": ["#450A0A", "#6B1616", "#7F1D1D", "#991B1B", "#DC2626", "#F87171", "#FECACA", "#FEF2F2"]
+      },
+      "amber-ochre": {
+        "role": "secondary",
+        "displayName": "Amber Ochre",
+        "canonical": "#B45309",
+        "tonalRamp": ["#451A03", "#78350F", "#92400E", "#B45309", "#D97706", "#F59E0B", "#FDE68A", "#FFFBEB"]
+      },
+      "canopy-green": {
+        "role": "secondary",
+        "displayName": "Canopy Green",
+        "canonical": "#14532D",
+        "tonalRamp": ["#052E16", "#14532D", "#166534", "#15803D", "#22C55E", "#86EFAC", "#A7F3D0", "#ECFDF5"]
+      },
+      "field-stone": {
+        "role": "neutral",
+        "displayName": "Field Stone",
+        "canonical": "#EFF2F0",
+        "tonalRamp": ["#111827", "#374151", "#4B5563", "#6B7280", "#9CA3AF", "#D1D9D4", "#EFF2F0", "#FFFFFF"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline", "purpose": "Judul kepala laporan harian pada pita hijau pinus." },
+      "duration-metric": { "displayName": "Duration Metric", "purpose": "Angka durasi berhenti paling menonjol pada setiap blok bermasalah." },
+      "title": { "displayName": "Title", "purpose": "Judul bagian dan identitas lokasi blok prioritas." },
+      "body": { "displayName": "Body", "purpose": "Kalimat pengantar polos, ringkasan, dan panduan langkah error." },
+      "telemetry": { "displayName": "Telemetry Mono", "purpose": "Nilai waktu terakhir kirim dan angka TMAT rata tabular." },
+      "label": { "displayName": "Label", "purpose": "Badge status dan sublabel wilayah." }
+    },
+    "shadows": [
+      {
+        "name": "button-active-inset",
+        "value": "inset 0 2px 4px rgba(0, 0, 0, 0.25)",
+        "purpose": "Umpan balik tekan non-warna pada tombol saat status :active."
+      }
+    ],
+    "motion": [
+      {
+        "name": "static-email",
+        "value": "none",
+        "purpose": "Email HTML operasional bersifat statis (MOTION 1) tanpa animasi latar."
+      }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "600px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Alert Action Button",
+      "kind": "button",
+      "refersTo": "button-alert",
+      "description": "Tombol satu ketukan (min-height 44px) pada alat bermasalah untuk membuka halaman baterai dan sinyal di Netra360.",
+      "html": "<a href=\"#\" class=\"ds-btn-alert\">Cek baterai dan sinyal</a>",
+      "css": ".ds-btn-alert { display: inline-block; min-height: 44px; padding: 11px 16px; background: #991B1B; color: #FFFFFF; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 14px; font-weight: 700; line-height: 22px; text-decoration: none; cursor: pointer; } .ds-btn-alert:hover { background: #7F1D1D; text-decoration: underline; } .ds-btn-alert:active { background: #6B1616; box-shadow: inset 0 2px 4px rgba(0,0,0,0.25); } .ds-btn-alert:focus-visible { outline: 3px solid #14332B; outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary Dashboard Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Tombol footer untuk membuka tampilan semua alat di Netra360.",
+      "html": "<a href=\"#\" class=\"ds-btn-primary\">Buka semua alat di Netra360</a>",
+      "css": ".ds-btn-primary { display: inline-block; min-height: 44px; padding: 11px 18px; background: #14332B; color: #FFFFFF; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 14px; font-weight: 700; line-height: 22px; text-decoration: none; cursor: pointer; } .ds-btn-primary:hover { background: #0F2721; text-decoration: underline; } .ds-btn-primary:active { background: #0B1D18; box-shadow: inset 0 2px 4px rgba(0,0,0,0.25); } .ds-btn-primary:focus-visible { outline: 3px solid #14332B; outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Badge (Tidak kirim)",
+      "kind": "chip",
+      "refersTo": "badge-offline",
+      "description": "Label status teks kontras tinggi untuk sensor yang berhenti mengirim lebih dari 24 jam.",
+      "html": "<span class=\"ds-badge-offline\">Tidak kirim</span>",
+      "css": ".ds-badge-offline { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #FEE2E2; color: #991B1B; border: 1px solid #991B1B; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 12px; font-weight: 700; line-height: 1.4; }"
+    },
+    {
+      "name": "Status Badge (Terlambat)",
+      "kind": "chip",
+      "refersTo": "badge-late",
+      "description": "Label status teks kontras tinggi untuk sensor yang terlambat lebih dari 3 hingga 24 jam.",
+      "html": "<span class=\"ds-badge-late\">Terlambat</span>",
+      "css": ".ds-badge-late { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #FEF3C7; color: #78350F; border: 1px solid #B45309; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 12px; font-weight: 700; line-height: 1.4; }"
+    },
+    {
+      "name": "Status Badge (Aktif)",
+      "kind": "chip",
+      "refersTo": "badge-active",
+      "description": "Label status teks untuk sensor yang aktif dalam 3 jam terakhir.",
+      "html": "<span class=\"ds-badge-active\">Aktif</span>",
+      "css": ".ds-badge-active { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #DCFCE7; color: #14532D; border: 1px solid #14532D; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 12px; font-weight: 700; line-height: 1.4; }"
+    },
+    {
+      "name": "Priority Alert Row",
+      "kind": "custom",
+      "description": "Baris 2 kolom pada pita peringatan paling atas yang memadukan identitas blok, telemetri monospace, durasi berhenti 20px, dan tombol aksi 44px.",
+      "html": "<div class=\"ds-alert-band\"><div class=\"ds-alert-left\"><div class=\"ds-alert-loc\">THIP · EBO · Blok 75-11 <span>(Riau)</span></div><div class=\"ds-alert-meta\">Terakhir kirim: <code>7 Desember 2026 pukul 05.00 WIB</code> · TMAT: <code>-36,6 cm</code></div></div><div class=\"ds-alert-right\"><div class=\"ds-alert-dur\">Berhenti 4 hari 12 jam</div><a href=\"#\" class=\"ds-btn-alert\">Cek baterai dan sinyal</a></div></div>",
+      "css": ".ds-alert-band { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: #FEF2F2; border-top: 3px solid #991B1B; border-bottom: 1px solid #FECACA; padding: 18px 22px; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; } .ds-alert-loc { font-size: 17px; font-weight: 700; color: #111827; margin-bottom: 6px; } .ds-alert-loc span { font-size: 13px; font-weight: 400; color: #451A1A; } .ds-alert-meta { font-size: 13px; color: #451A1A; } .ds-alert-meta code { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 12px; color: #111827; } .ds-alert-right { text-align: right; } .ds-alert-dur { font-size: 20px; font-weight: 700; color: #991B1B; margin-bottom: 8px; font-variant-numeric: tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Panduan Lapangan Tropis",
+    "overview": "Sistem desain ini membentuk laporan email harian pemantauan tinggi muka air tanah (TMAT) seperti buku panduan lapangan perkebunan yang tenang, tegas, dan terbaca jelas di bawah sinar matahari pagi. Seluruh keputusan visual melayani satu tugas operasional: membantu teknisi lapangan menemukan alat yang berhenti mengirim data pada layar pertama ponsel dalam hitungan detik, lalu melompat ke halaman baterai dan sinyal di Netra360 lewat satu ketukan.\n\nPermukaan utama memakai lembar putih datar di atas kanvas batu-hijau tipis tanpa hiasan, bayangan dekoratif, kartu bersarang, atau empat kotak KPI seragam. Warna mencolok dikhususkan secara disiplin hanya untuk sinyal status nyata (`Tidak kirim`, `Terlambat`, `Aktif`) serta tombol aksi langsungnya, sehingga blok alat bermasalah di bagian paling atas seketika menjadi satu-satunya pusat perhatian.",
+    "keyCharacteristics": [
+      "Piramida terbalik mutlak: daftar alat bermasalah selalu tampil tepat di bawah kepala laporan sebelum ringkasan angka dan rekap PT.",
+      "Kontras siang hari level WCAG AAA pada seluruh teks utama (6,80:1 hingga 17,74:1) dan teks sekunder berona serasi pada setiap pita berwarna.",
+      "Bahasa Indonesia polos EYD (sentence case, tanpa tanda pisah em dash, tanggal penuh, jam bertitik, desimal koma) dipasangkan dengan angka telemetri rata tabular.",
+      "Responsif mobile-first Gmail: blok prioritas 2 kolom di desktop meluruh menjadi tumpukan penuh dengan tombol 44px lebar penuh di ponsel (lebar 600px ke bawah)."
+    ],
+    "rules": [
+      {
+        "name": "The Hue-Tinted Secondary Rule",
+        "body": "Teks sekunder di atas pita berwarna (kepala hijau pinus, pita merah `Tidak kirim`, pita kuning `Terlambat`, pita hijau `Aktif`) wajib mengambil rona warna permukaan tersebut, bukan abu-abu netral.",
+        "section": "colors"
+      },
+      {
+        "name": "The Earned Crimson Rule",
+        "body": "Warna merah bata tua hanya boleh muncul pada alat berstatus `Tidak kirim`, angka masalahnya, email error, dan tombol aksinya; tidak pernah dipakai sebagai hiasan.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case EYD Rule",
+        "body": "Seluruh judul, subjudul, label tabel, tombol, dan perubahan status ditulis dalam sentence case (kapital hanya di awal kalimat dan nama diri seperti PT, WIB, Netra360) tanpa tanda pisah em dash (`—`).",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Ledger Rule",
+        "body": "Lembar email tidak memakai drop shadow, kartu bersarang, atau garis tepi satu sisi; hierarki dibentuk oleh pita warna penuh, ketebalan garis batas horizontal, dan skala ukuran teks.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do tempatkan pita alat bermasalah langsung di bawah kepala laporan agar 100% terlihat di layar pertama ponsel (`390x844`).",
+      "Do sertakan tautan `Cek baterai dan sinyal` bertarget sentuh minimal `44px` mengarah ke `TMAT Single View` berdasarkan IMEI pada setiap alat bermasalah.",
+      "Do gunakan Bahasa Indonesia polos EYD: tanggal penuh (`11 Desember 2026`), jam bertitik (`07.00 WIB`), desimal koma (`-36,6 cm`), dan label perubahan singkat tanpa mengulang kata status (`Baru hari ini`, `Sejak kemarin`).",
+      "Do pertahankan teks `preheader` tersembunyi agar pratinjau inbox Gmail langsung menyebut blok bermasalah dan durasinya."
+    ],
+    "donts": [
+      "Don't gunakan tanda pisah em dash (`—`), emoji dekoratif, label eyebrow di atas judul, atau penomoran bagian (`1.`, `2.`) yang tidak diperlukan.",
+      "Don't tampilkan 4 kartu KPI seragam di atas bagian alat bermasalah, kartu bersarang, atau garis warna satu sisi di tepi kiri kotak.",
+      "Don't gunakan teks abu-abu dingin (`#4B5563` / `#E5E7EB`) di atas pita berwarna merah, kuning, atau hijau, dan jangan bungkus label `(&gt;7 hari)` di dalam sel `white-space: nowrap` yang dapat meluber di layar 390px."
+    ]
+  }
+}
