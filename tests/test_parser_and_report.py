@@ -395,10 +395,10 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             "Simulated timeout",
             "https://datalab.netra360.id",
             3,
-            schedule_time_label="05.50 WIB",
+            schedule_time_label="06.15 WIB",
         )
         self.assertIn("Simulated timeout", err_html)
-        self.assertIn("pukul 05.50 WIB", err_html)
+        self.assertIn("pukul 06.15 WIB", err_html)
         self.assertIn("Pertama,", err_html)
         self.assertIn("Kedua,", err_html)
         self.assertIn("Ketiga,", err_html)

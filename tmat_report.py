@@ -90,7 +90,7 @@ def _run_report_impl(
     late_max_hours = float(os.getenv("LATE_MAX_HOURS", "24"))
     max_retries = int(os.getenv("MAX_RETRIES", "3"))
     retry_backoff = _parse_backoff(os.getenv("RETRY_BACKOFF_SECONDS", "15,30,60"))
-    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "05.50 WIB").strip() or "05.50 WIB"
+    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "06.15 WIB").strip() or "06.15 WIB"
 
     email_mode = "smtp" if force_smtp else os.getenv("EMAIL_MODE", "gmail_plugin").strip().lower()
     report_to = _parse_csv_list(to_override if to_override is not None else os.getenv("REPORT_TO", ""))
