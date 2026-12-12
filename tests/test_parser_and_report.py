@@ -37,7 +37,7 @@ from src.report_builder import (
     sanitize_windows_subject,
 )
 from src.smtp_sender import send_via_smtp
-from src.state_tracker import apply_daily_diff, save_current_state
+from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
 import tmat_report
 
 ALL_57_STATIONS: list[tuple[str, str, tuple[str, str, str]]] = [
@@ -395,10 +395,10 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             "Simulated timeout",
             "https://datalab.netra360.id",
             3,
-            schedule_time_label="06.15 WIB",
+            schedule_time_label="06.17 WIB",
         )
         self.assertIn("Simulated timeout", err_html)
-        self.assertIn("pukul 06.15 WIB", err_html)
+        self.assertIn("pukul 06.17 WIB", err_html)
         self.assertIn("Pertama,", err_html)
         self.assertIn("Kedua,", err_html)
         self.assertIn("Ketiga,", err_html)
@@ -469,6 +469,39 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
                 self.assertIsNone(summary["xlsx_path"])
                 self.assertTrue(Path(summary["html_path"]).exists())
                 self.assertTrue(Path(summary["summary_path"]).exists())
+
+    def test_skip_if_sent_today_guard(self) -> None:
+        today_wib = datetime(2026, 12, 12, 6, 43, tzinfo=WIB)
+        yesterday_wib = datetime(2026, 12, 11, 6, 17, tzinfo=WIB)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            state_file = root / "state" / "last_run_state.json"
+            self.assertFalse(was_sent_today(state_file, today_wib))
+
+            rows = build_report_rows(yesterday_wib, self._sample_readings(yesterday_wib))
+            save_current_state(rows, yesterday_wib, state_file)
+            self.assertFalse(was_sent_today(state_file, today_wib))
+
+            rows_today = build_report_rows(today_wib, self._sample_readings(today_wib))
+            save_current_state(rows_today, today_wib, state_file)
+            self.assertTrue(was_sent_today(state_file, today_wib))
+
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch("tmat_report.datetime") as mock_dt,
+                patch.object(NetraClient, "fetch_all_stations") as mock_fetch,
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+            ):
+                mock_dt.now.return_value = today_wib
+                summary = tmat_report.run_report(
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    skip_if_sent_today=True,
+                )
+            self.assertEqual(summary["status"], "skipped")
+            self.assertFalse(summary["email_sent_via_smtp"])
+            mock_fetch.assert_not_called()
+            mock_smtp.assert_not_called()
 
 
 if __name__ == "__main__":

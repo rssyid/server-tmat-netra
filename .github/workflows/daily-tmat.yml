@@ -2,8 +2,10 @@ name: Laporan Harian TMAT Netra360
 
 on:
   schedule:
-    # 23:15 UTC = 06:15 WIB (jeda 15 menit agar data pukul 06.00 WIB sudah masuk)
-    - cron: '15 23 * * *'
+    # 23:17 UTC = 06:17 WIB (jadwal utama menit ganjil agar data 06.00 WIB masuk & bebas puncak :00/:15/:30/:45)
+    - cron: '17 23 * * *'
+    # 23:43 UTC = 06:43 WIB (cadangan otomatis bila jadwal utama di-drop GitHub; otomatis dilewati bila hari ini sudah terkirim)
+    - cron: '43 23 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -65,19 +67,22 @@ jobs:
           LOOKBACK_DAYS: '7'
           MAX_RETRIES: '3'
           RETRY_BACKOFF_SECONDS: '15,30,60'
-          SCHEDULE_TIME_LABEL: '06.15 WIB'
+          SCHEDULE_TIME_LABEL: '06.17 WIB'
           EMAIL_MODE: 'smtp'
         run: |
           EXTRA_FLAGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            EXTRA_FLAGS="--no-save-state"
+            EXTRA_FLAGS="$EXTRA_FLAGS --no-save-state"
+          fi
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --skip-if-sent-today"
           fi
           python tmat_report.py --send-smtp $EXTRA_FLAGS | tee report_output.json
           STATUS=$(python -c "import json; print(json.load(open('report_output.json', encoding='utf-8'))['status'])")
           echo "report_status=$STATUS" >> "$GITHUB_OUTPUT"
 
       - name: Unggah arsip laporan (retensi 14 hari)
-        if: always()
+        if: ${{ always() && steps.run_report.outputs.report_status != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: laporan-tmat-${{ github.run_id }}

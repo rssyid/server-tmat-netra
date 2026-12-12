@@ -30,6 +30,14 @@ def load_previous_state(state_path: Path) -> dict[str, Any] | None:
     return None
 
 
+def was_sent_today(state_path: Path, check_time_wib: datetime) -> bool:
+    prev = load_previous_state(state_path)
+    if not prev:
+        return False
+    checked_raw = str(prev.get("checked_at_wib", "")).strip()
+    return checked_raw[:10] == check_time_wib.strftime("%Y-%m-%d")
+
+
 def compute_change_label(prev_status: str | None, curr_status: str, has_previous_run: bool) -> str:
     if not has_previous_run:
         return "Data pertama"

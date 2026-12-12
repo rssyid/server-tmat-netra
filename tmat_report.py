@@ -24,7 +24,7 @@ from src.report_builder import (
     build_report_subject,
 )
 from src.smtp_sender import send_via_smtp
-from src.state_tracker import apply_daily_diff, save_current_state
+from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
 
 
 def _parse_csv_list(raw: str) -> list[str]:
@@ -56,6 +56,7 @@ def run_report(
     force_smtp: bool = False,
     to_override: str | None = None,
     cc_override: str | None = None,
+    skip_if_sent_today: bool = False,
 ) -> dict:
     load_dotenv(env_path or (PROJECT_ROOT / ".env"), override=False)
 
@@ -66,6 +67,7 @@ def run_report(
             force_smtp=force_smtp,
             to_override=to_override,
             cc_override=cc_override,
+            skip_if_sent_today=skip_if_sent_today,
         )
     finally:
         logging.getLogger().removeHandler(log_handler)
@@ -77,6 +79,7 @@ def _run_report_impl(
     force_smtp: bool = False,
     to_override: str | None = None,
     cc_override: str | None = None,
+    skip_if_sent_today: bool = False,
 ) -> dict:
     logger = logging.getLogger("tmat_report")
 
@@ -90,7 +93,7 @@ def _run_report_impl(
     late_max_hours = float(os.getenv("LATE_MAX_HOURS", "24"))
     max_retries = int(os.getenv("MAX_RETRIES", "3"))
     retry_backoff = _parse_backoff(os.getenv("RETRY_BACKOFF_SECONDS", "15,30,60"))
-    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "06.15 WIB").strip() or "06.15 WIB"
+    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "06.17 WIB").strip() or "06.17 WIB"
 
     email_mode = "smtp" if force_smtp else os.getenv("EMAIL_MODE", "gmail_plugin").strip().lower()
     report_to = _parse_csv_list(to_override if to_override is not None else os.getenv("REPORT_TO", ""))
@@ -99,9 +102,24 @@ def _run_report_impl(
     dashboard_url = f"{base_url}/d/{dashboard_uid}/tmat-multi-view?orgId={org_id}"
     check_time_wib = datetime.now(WIB)
     date_slug = check_time_wib.strftime("%Y-%m-%d")
+    state_path = PROJECT_ROOT / "state" / "last_run_state.json"
+
+    if skip_if_sent_today and was_sent_today(state_path, check_time_wib):
+        logger.info(
+            "Laporan tanggal %s sudah terkirim sebelumnya; melewati jadwal cadangan.",
+            date_slug,
+        )
+        return {
+            "status": "skipped",
+            "reason": f"Laporan tanggal {date_slug} sudah terkirim sebelumnya.",
+            "checked_at_wib": check_time_wib.isoformat(),
+            "email_sent_via_smtp": False,
+        }
+
     report_dir = PROJECT_ROOT / "reports" / date_slug
     report_dir.mkdir(parents=True, exist_ok=True)
-    state_path = PROJECT_ROOT / "state" / "last_run_state.json"
+    rows_for_state = None
+    checked_for_state = check_time_wib
 
     client = NetraClient(
         base_url=base_url,
@@ -123,8 +141,8 @@ def _run_report_impl(
             late_max_hours=late_max_hours,
         )
         highlights = apply_daily_diff(rows, state_path)
-        if not no_save_state:
-            save_current_state(rows, checked_dt, state_path)
+        rows_for_state = rows
+        checked_for_state = checked_dt
 
         subject = build_report_subject(checked_dt, rows)
         html_content = build_email_html(
@@ -230,6 +248,9 @@ def _run_report_impl(
         )
         summary["email_sent_via_smtp"] = True
 
+    if summary["status"] == "ok" and rows_for_state is not None and not no_save_state:
+        save_current_state(rows_for_state, checked_for_state, state_path)
+
     summary_path = report_dir / "summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     summary["summary_path"] = str(summary_path.resolve())
@@ -242,6 +263,7 @@ def main() -> int:
     parser.add_argument("--send-smtp", action="store_true", dest="force_smtp")
     parser.add_argument("--to", dest="to_override", default=None)
     parser.add_argument("--cc", dest="cc_override", default=None)
+    parser.add_argument("--skip-if-sent-today", action="store_true", dest="skip_if_sent_today")
     args = parser.parse_args()
 
     summary = run_report(
@@ -249,6 +271,7 @@ def main() -> int:
         force_smtp=args.force_smtp,
         to_override=args.to_override,
         cc_override=args.cc_override,
+        skip_if_sent_today=args.skip_if_sent_today,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
