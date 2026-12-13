@@ -57,6 +57,7 @@ def run_report(
     to_override: str | None = None,
     cc_override: str | None = None,
     skip_if_sent_today: bool = False,
+    skip_email: bool = False,
 ) -> dict:
     load_dotenv(env_path or (PROJECT_ROOT / ".env"), override=False)
 
@@ -68,6 +69,7 @@ def run_report(
             to_override=to_override,
             cc_override=cc_override,
             skip_if_sent_today=skip_if_sent_today,
+            skip_email=skip_email,
         )
     finally:
         logging.getLogger().removeHandler(log_handler)
@@ -80,6 +82,7 @@ def _run_report_impl(
     to_override: str | None = None,
     cc_override: str | None = None,
     skip_if_sent_today: bool = False,
+    skip_email: bool = False,
 ) -> dict:
     logger = logging.getLogger("tmat_report")
 
@@ -93,7 +96,7 @@ def _run_report_impl(
     late_max_hours = float(os.getenv("LATE_MAX_HOURS", "24"))
     max_retries = int(os.getenv("MAX_RETRIES", "3"))
     retry_backoff = _parse_backoff(os.getenv("RETRY_BACKOFF_SECONDS", "15,30,60"))
-    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "06.17 WIB").strip() or "06.17 WIB"
+    schedule_time_label = os.getenv("SCHEDULE_TIME_LABEL", "06.15 WIB").strip() or "06.15 WIB"
 
     email_mode = "smtp" if force_smtp else os.getenv("EMAIL_MODE", "gmail_plugin").strip().lower()
     report_to = _parse_csv_list(to_override if to_override is not None else os.getenv("REPORT_TO", ""))
@@ -214,7 +217,7 @@ def _run_report_impl(
             "error_message": str(exc),
         }
 
-    if email_mode == "smtp":
+    if email_mode == "smtp" and not skip_email:
         if not report_to:
             raise ValueError("REPORT_TO kosong; tidak dapat mengirim email via SMTP.")
         if summary["status"] == "ok" and summary["counts"]:
@@ -264,6 +267,7 @@ def main() -> int:
     parser.add_argument("--to", dest="to_override", default=None)
     parser.add_argument("--cc", dest="cc_override", default=None)
     parser.add_argument("--skip-if-sent-today", action="store_true", dest="skip_if_sent_today")
+    parser.add_argument("--skip-email", action="store_true", dest="skip_email")
     args = parser.parse_args()
 
     summary = run_report(
@@ -272,6 +276,7 @@ def main() -> int:
         to_override=args.to_override,
         cc_override=args.cc_override,
         skip_if_sent_today=args.skip_if_sent_today,
+        skip_email=args.skip_email,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

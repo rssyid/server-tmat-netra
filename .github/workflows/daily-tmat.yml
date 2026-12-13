@@ -1,15 +1,20 @@
 name: Laporan Harian TMAT Netra360
 
 on:
-  schedule:
-    # 23:17 UTC = 06:17 WIB (jadwal utama menit ganjil agar data 06.00 WIB masuk & bebas puncak :00/:15/:30/:45)
-    - cron: '17 23 * * *'
-    # 23:43 UTC = 06:43 WIB (cadangan otomatis bila jadwal utama di-drop GitHub; otomatis dilewati bila hari ini sudah terkirim)
-    - cron: '43 23 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
         description: 'Uji coba tanpa memperbarui branch state'
+        required: false
+        default: false
+        type: boolean
+      enforce_daily_guard:
+        description: 'Aktifkan kunci anti-dobel harian (dipakai pemicu otomatis Apps Script)'
+        required: false
+        default: false
+        type: boolean
+      skip_email:
+        description: 'Uji koneksi tanpa mengirim email SMTP'
         required: false
         default: false
         type: boolean
@@ -67,15 +72,18 @@ jobs:
           LOOKBACK_DAYS: '7'
           MAX_RETRIES: '3'
           RETRY_BACKOFF_SECONDS: '15,30,60'
-          SCHEDULE_TIME_LABEL: '06.17 WIB'
+          SCHEDULE_TIME_LABEL: '06.15 WIB'
           EMAIL_MODE: 'smtp'
         run: |
           EXTRA_FLAGS=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             EXTRA_FLAGS="$EXTRA_FLAGS --no-save-state"
           fi
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ inputs.enforce_daily_guard }}" = "true" ]; then
             EXTRA_FLAGS="$EXTRA_FLAGS --skip-if-sent-today"
+          fi
+          if [ "${{ inputs.skip_email }}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --skip-email"
           fi
           python tmat_report.py --send-smtp $EXTRA_FLAGS | tee report_output.json
           STATUS=$(python -c "import json; print(json.load(open('report_output.json', encoding='utf-8'))['status'])")
@@ -91,7 +99,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Simpan state harian ke branch khusus state
-        if: ${{ success() && inputs.dry_run != true && inputs.dry_run != 'true' && steps.run_report.outputs.report_status == 'ok' }}
+        if: ${{ success() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.skip_email != true && inputs.skip_email != 'true' && steps.run_report.outputs.report_status == 'ok' }}
         run: |
           if [ ! -f state/last_run_state.json ]; then
             echo "File state/last_run_state.json tidak ditemukan; lewati update."

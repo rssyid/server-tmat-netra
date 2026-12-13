@@ -529,7 +529,7 @@ def build_error_html(
     error_message: str,
     dashboard_url: str,
     max_retries: int,
-    schedule_time_label: str = "06.17 WIB",
+    schedule_time_label: str = "06.15 WIB",
 ) -> str:
     checked_str = format_datetime_id(check_time_wib)
     return f"""<!DOCTYPE html>

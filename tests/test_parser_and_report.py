@@ -395,10 +395,10 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             "Simulated timeout",
             "https://datalab.netra360.id",
             3,
-            schedule_time_label="06.17 WIB",
+            schedule_time_label="06.15 WIB",
         )
         self.assertIn("Simulated timeout", err_html)
-        self.assertIn("pukul 06.17 WIB", err_html)
+        self.assertIn("pukul 06.15 WIB", err_html)
         self.assertIn("Pertama,", err_html)
         self.assertIn("Kedua,", err_html)
         self.assertIn("Ketiga,", err_html)
@@ -501,6 +501,29 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertEqual(summary["status"], "skipped")
             self.assertFalse(summary["email_sent_via_smtp"])
             mock_fetch.assert_not_called()
+            mock_smtp.assert_not_called()
+
+    def test_skip_email_flag_skips_smtp_and_keeps_state(self) -> None:
+        check_dt = datetime(2026, 12, 13, 6, 15, tzinfo=WIB)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+            ):
+                summary = tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    skip_email=True,
+                )
+            self.assertEqual(summary["status"], "ok")
+            self.assertFalse(summary["email_sent_via_smtp"])
             mock_smtp.assert_not_called()
 
 
