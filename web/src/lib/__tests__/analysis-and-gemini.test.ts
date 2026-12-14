@@ -34,7 +34,19 @@ import {
   generateStationAnalysis,
   sanitizePlainIndonesian,
 } from "../gemini-analyst";
-import type { HourlyPoint, StationMeta } from "../types";
+import type { HourlyPoint, PlainAnalysisResult, StationMeta } from "../types";
+
+function expectNoEmDash(analysis: PlainAnalysisResult): void {
+  expect(analysis.ringkasanUtama).not.toContain("\u2014");
+  expect(analysis.analisisHidrologi).not.toContain("\u2014");
+  expect(analysis.catatanPerangkat).not.toContain("\u2014");
+  for (const step of analysis.langkahLapangan) {
+    expect(step).not.toContain("\u2014");
+  }
+  if (analysis.fallbackReason) {
+    expect(analysis.fallbackReason).not.toContain("\u2014");
+  }
+}
 
 const BASE_META: StationMeta = {
   name: "PLDK - D28",
@@ -258,6 +270,7 @@ describe("Hydrology metrics, rain response, GPS fallback, and anomaly detections
 describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown", () => {
   beforeEach(() => {
     resetMemoryCacheForTests();
+    generateContentMock.mockReset();
   });
 
   it("sanitizePlainIndonesian removes em dashes, normalizes %, and cleans Latin abbreviations", () => {
@@ -289,7 +302,10 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
 
       const resOverview = await generateOverviewAnalysis(overview);
       expect(resOverview.analysis.source).toBe("rule");
-      expect(resOverview.analysis.ringkasanUtama).not.toContain("\u2014");
+      expect(resOverview.analysis.fallbackReason).toBe(
+        "API key Gemini belum diatur di server"
+      );
+      expectNoEmDash(resOverview.analysis);
 
       const metrics = computeHydrologyMetrics(series, "7d", summary.gps);
       const resStation = await generateStationAnalysis(
@@ -298,7 +314,10 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         series[0].timestampIso
       );
       expect(resStation.analysis.source).toBe("rule");
-      expect(resStation.analysis.analisisHidrologi).not.toContain("\u2014");
+      expect(resStation.analysis.fallbackReason).toBe(
+        "API key Gemini belum diatur di server"
+      );
+      expectNoEmDash(resStation.analysis);
       expect(resStation.analysis.langkahLapangan.length).toBeGreaterThan(0);
     } finally {
       if (prevKey !== undefined) {
@@ -307,9 +326,11 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     }
   });
 
-  it("falls back to rule-based PlainAnalysisResult when Gemini call throws, and sanitizes Gemini output when it succeeds", async () => {
+  it("defaults to gemini-4-neon, sets model on success, and populates secret-safe fallbackReason on errors and timeout", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
-    process.env.GEMINI_API_KEY = "dummy-test-key";
+    const prevModel = process.env.GEMINI_MODEL;
+    process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
+    delete process.env.GEMINI_MODEL;
 
     try {
       const checkMs = new Date("2026-12-15T10:00:00+07:00").getTime();
@@ -317,13 +338,63 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
       const overview = buildOverviewPayload([summary], checkMs);
 
-      generateContentMock.mockRejectedValueOnce(new Error("429 quota exceeded"));
-      const fallbackRes = await generateOverviewAnalysis(overview, {
+      // 1. Quota / permission error (429 / 403 / 401)
+      generateContentMock.mockRejectedValueOnce(
+        new Error("429 quota exceeded for dummy-test-key-secret-value")
+      );
+      const quotaRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
-      expect(fallbackRes.analysis.source).toBe("rule");
-      expect(fallbackRes.analysis.ringkasanUtama).not.toContain("\u2014");
+      expect(quotaRes.analysis.source).toBe("rule");
+      expect(quotaRes.analysis.fallbackReason).toBe(
+        "Batas kuota atau izin API Gemini tercapai"
+      );
+      expect(quotaRes.analysis.fallbackReason).not.toContain(
+        "dummy-test-key-secret-value"
+      );
+      expectNoEmDash(quotaRes.analysis);
 
+      // 2. Invalid / incomplete JSON response
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci" }),
+      });
+      const invalidJsonRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(invalidJsonRes.analysis.source).toBe("rule");
+      expect(invalidJsonRes.analysis.fallbackReason).toBe(
+        "Format jawaban AI tidak lengkap"
+      );
+      expectNoEmDash(invalidJsonRes.analysis);
+
+      // 3. Generic network / connection error
+      generateContentMock.mockRejectedValueOnce(new Error("ECONNRESET"));
+      const connRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(connRes.analysis.source).toBe("rule");
+      expect(connRes.analysis.fallbackReason).toBe("Koneksi ke API Gemini gagal");
+      expectNoEmDash(connRes.analysis);
+
+      // 4. Timeout after 25_000 ms
+      vi.useFakeTimers();
+      try {
+        generateContentMock.mockImplementationOnce(() => new Promise(() => {}));
+        const pending = generateOverviewAnalysis(overview, {
+          forceRefresh: true,
+        });
+        await vi.advanceTimersByTimeAsync(25_000);
+        const timeoutRes = await pending;
+        expect(timeoutRes.analysis.source).toBe("rule");
+        expect(timeoutRes.analysis.fallbackReason).toBe(
+          "Waktu tunggu respons AI melewati 25 detik"
+        );
+        expectNoEmDash(timeoutRes.analysis);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // 5. Gemini success defaults to gemini-4-neon and sets model
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
           ringkasanUtama: "Semua alat aktif \u2014 ketersediaan 95 %.",
@@ -335,8 +406,13 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const okRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
+      expect(generateContentMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ model: "gemini-4-neon" })
+      );
       expect(okRes.analysis.source).toBe("gemini");
-      expect(okRes.analysis.ringkasanUtama).not.toContain("\u2014");
+      expect(okRes.analysis.model).toBe("gemini-4-neon");
+      expect(okRes.analysis.fallbackReason).toBeUndefined();
+      expectNoEmDash(okRes.analysis);
       expect(okRes.analysis.ringkasanUtama).toContain("95%");
       expect(okRes.analysis.analisisHidrologi).toContain("misalnya");
       expect(okRes.analysis.analisisHidrologi).toContain("dan hujan");
@@ -346,6 +422,11 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         process.env.GEMINI_API_KEY = prevKey;
       } else {
         delete process.env.GEMINI_API_KEY;
+      }
+      if (prevModel !== undefined) {
+        process.env.GEMINI_MODEL = prevModel;
+      } else {
+        delete process.env.GEMINI_MODEL;
       }
     }
   });

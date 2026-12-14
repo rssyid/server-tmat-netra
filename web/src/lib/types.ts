@@ -120,6 +120,8 @@ export interface PlainAnalysisResult {
   catatanPerangkat: string;
   langkahLapangan: string[];
   source: "gemini" | "rule";
+  model?: string;
+  fallbackReason?: string;
   generatedAtIso: string;
 }
 

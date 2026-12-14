@@ -15,12 +15,18 @@ import {
 } from "@/lib/format-id";
 import { TmatZoneBadge } from "@/components/StatusBadge";
 
+export interface RegenerateFeedback {
+  kind: "success" | "fallback" | "error";
+  message: string;
+}
+
 interface StationAnalysisPanelProps {
   station: StationSummary;
   metrics: HydrologyMetrics;
   analysis: PlainAnalysisResult;
   isUpgrading?: boolean;
   isRegenerating?: boolean;
+  regenerateFeedback?: RegenerateFeedback | null;
   onRegenerate: () => void;
 }
 
@@ -87,6 +93,7 @@ export function StationAnalysisPanel({
   analysis,
   isUpgrading = false,
   isRegenerating = false,
+  regenerateFeedback = null,
   onRegenerate,
 }: StationAnalysisPanelProps) {
   const isGemini = analysis.source === "gemini";
@@ -108,13 +115,15 @@ export function StationAnalysisPanel({
                 className={`inline-flex items-center px-2.5 py-1 font-bold border-2 border-[#111111] ${
                   isGemini
                     ? "bg-[#DCFCE7] text-[#14532D]"
-                    : "bg-[#F5F2EB] text-[#111111]"
+                    : "bg-[#FEF3C7] text-[#78350F]"
                 }`}
               >
-                {isGemini ? "Analisis Gemini" : "Analisis berbasis aturan"}
+                {isGemini
+                  ? `Dibuat oleh AI · ${analysis.model || "gemini-4-neon"}`
+                  : "Dibuat oleh aturan otomatis"}
               </span>
               {isUpgrading && (
-                <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#92400E] border-2 border-[#111111]">
+                <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#78350F] border-2 border-[#111111]">
                   Menyempurnakan narasi AI...
                 </span>
               )}
@@ -143,11 +152,33 @@ export function StationAnalysisPanel({
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
             </svg>
-            {isRegenerating ? "Membuat ulang..." : "Buat ulang analisis"}
+            {isRegenerating ? "Membuat ulang analisis..." : "Buat ulang analisis"}
           </button>
         </div>
 
         <div className="p-4 sm:p-6 space-y-5">
+          {regenerateFeedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
+                regenerateFeedback.kind === "success"
+                  ? "bg-[#DCFCE7] text-[#14532D]"
+                  : regenerateFeedback.kind === "fallback"
+                  ? "bg-[#FEF3C7] text-[#78350F]"
+                  : "bg-[#FEE2E2] text-[#991B1B]"
+              }`}
+            >
+              {regenerateFeedback.message}
+            </div>
+          )}
+
+          {analysis.source === "rule" && analysis.fallbackReason && (
+            <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
+              Catatan: {analysis.fallbackReason}
+            </p>
+          )}
+
           {/* Primary summary */}
           <div className="border-2 border-[#111111] bg-[#F5F2EB] p-4">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#14332B] mb-1.5">

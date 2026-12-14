@@ -148,7 +148,12 @@ export function OverviewClient({
     initialData ? buildClientFallbackAnalysis(initialData) : null
   );
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [regenerateFeedback, setRegenerateFeedback] = useState<{
+    kind: "success" | "fallback" | "error";
+    message: string;
+  } | null>(null);
 
   const [filters, setFilters] = useState<DirectoryFilters>(
     DEFAULT_DIRECTORY_FILTERS
@@ -164,7 +169,12 @@ export function OverviewClient({
 
   const fetchAnalysis = useCallback(
     async (forceRefresh = false) => {
-      setIsAnalyzing(true);
+      if (forceRefresh) {
+        setIsRegenerating(true);
+        setRegenerateFeedback(null);
+      } else {
+        setIsAnalyzing(true);
+      }
       setAnalysisError(null);
       try {
         const res = await fetch("/api/analysis", {
@@ -184,17 +194,48 @@ export function OverviewClient({
           analysis?: PlainAnalysisResult;
           error?: string;
         };
-        if (data.analysis) {
+        if (data.ok && data.analysis) {
           setAnalysis(data.analysis);
+          if (forceRefresh) {
+            if (data.analysis.source === "gemini") {
+              setRegenerateFeedback({
+                kind: "success",
+                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-4-neon"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+              });
+            } else {
+              setRegenerateFeedback({
+                kind: "fallback",
+                message: `Gagal memakai AI (${data.analysis.fallbackReason || "layanan tidak merespons"}). Analisis diperbarui dengan aturan otomatis.`,
+              });
+            }
+          }
+        } else if (forceRefresh) {
+          setRegenerateFeedback({
+            kind: "error",
+            message:
+              "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+          });
         } else if (data.error) {
           setAnalysisError(data.error);
         }
       } catch {
-        setAnalysisError(
-          "Analisis otomatis belum tersedia saat ini. Menampilkan ringkasan berbasis aturan."
-        );
+        if (forceRefresh) {
+          setRegenerateFeedback({
+            kind: "error",
+            message:
+              "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+          });
+        } else {
+          setAnalysisError(
+            "Analisis otomatis belum tersedia saat ini. Menampilkan ringkasan berbasis aturan."
+          );
+        }
       } finally {
-        setIsAnalyzing(false);
+        if (forceRefresh) {
+          setIsRegenerating(false);
+        } else {
+          setIsAnalyzing(false);
+        }
       }
     },
     []
@@ -203,6 +244,7 @@ export function OverviewClient({
   const fetchOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setRegenerateFeedback(null);
     try {
       const res = await fetch("/api/overview", { cache: "no-store" });
       if (!res.ok) {
@@ -564,29 +606,50 @@ export function OverviewClient({
                       <span
                         className={`border-2 border-[#111111] px-2.5 py-0.5 text-xs font-bold ${
                           analysis?.source === "gemini"
-                            ? "bg-[#DBEAFE] text-[#1D4ED8]"
-                            : "bg-[#F5F2EB] text-[#111111]"
+                            ? "bg-[#DBEAFE] text-[#1E40AF]"
+                            : "bg-[#FEF3C7] text-[#78350F]"
                         }`}
                       >
                         {analysis?.source === "gemini"
-                          ? "Analisis Gemini"
-                          : "Analisis berbasis aturan"}
+                          ? `Dibuat oleh AI · ${analysis.model || "gemini-4-neon"}`
+                          : "Dibuat oleh aturan otomatis"}
                       </span>
+                      {isAnalyzing && !isRegenerating && (
+                        <span className="border-2 border-[#111111] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#78350F]">
+                          Menyempurnakan narasi AI...
+                        </span>
+                      )}
                     </div>
 
                     <button
                       type="button"
                       onClick={() => void fetchAnalysis(true)}
-                      disabled={isAnalyzing}
+                      disabled={isRegenerating}
                       className="brutal-btn shrink-0 bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15]"
                     >
-                      {isAnalyzing
-                        ? "Menyusun analisis..."
+                      {isRegenerating
+                        ? "Membuat ulang analisis..."
                         : "Buat ulang analisis"}
                     </button>
                   </div>
 
-                  {analysisError && (
+                  {regenerateFeedback && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className={`mt-3 border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
+                        regenerateFeedback.kind === "success"
+                          ? "bg-[#DCFCE7] text-[#14532D]"
+                          : regenerateFeedback.kind === "fallback"
+                          ? "bg-[#FEF3C7] text-[#78350F]"
+                          : "bg-[#FEE2E2] text-[#991B1B]"
+                      }`}
+                    >
+                      {regenerateFeedback.message}
+                    </div>
+                  )}
+
+                  {!regenerateFeedback && analysisError && (
                     <p className="mt-3 border-2 border-[#111111] bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#78350F]">
                       {analysisError}
                     </p>
@@ -594,6 +657,11 @@ export function OverviewClient({
 
                   {analysis && (
                     <div className="mt-4 space-y-3 text-sm leading-relaxed text-[#111111]">
+                      {analysis.source === "rule" && analysis.fallbackReason && (
+                        <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
+                          Catatan: {analysis.fallbackReason}
+                        </p>
+                      )}
                       <p className="font-semibold text-[#111111]">
                         {analysis.ringkasanUtama}
                       </p>

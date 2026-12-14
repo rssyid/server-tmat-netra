@@ -28,6 +28,7 @@ import {
   formatDatetimeId,
   formatDecimalId,
   formatPercentId,
+  formatTimeId,
 } from "@/lib/format-id";
 import { Navbar } from "@/components/Navbar";
 import {
@@ -244,6 +245,10 @@ export function CompareClient() {
   const [analysis, setAnalysis] = useState<PlainAnalysisResult | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState<boolean>(false);
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
+  const [regenerateFeedback, setRegenerateFeedback] = useState<{
+    kind: "success" | "fallback" | "error";
+    message: string;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [regionFilter, setRegionFilter] = useState<string>("Semua");
@@ -281,6 +286,7 @@ export function CompareClient() {
       const unique = Array.from(new Set(nextImeis)).slice(0, 4);
       setSelectedImeis(unique);
       setSelectionNotice(null);
+      setRegenerateFeedback(null);
       const nextUrl =
         unique.length > 0
           ? `/bandingkan?imei=${encodeURIComponent(unique.join(","))}`
@@ -326,6 +332,7 @@ export function CompareClient() {
     ) => {
       if (forceRefresh) {
         setIsRegenerating(true);
+        setRegenerateFeedback(null);
       } else {
         setAnalysisLoading(true);
       }
@@ -343,17 +350,51 @@ export function CompareClient() {
         });
         if (!res.ok) {
           setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          if (forceRefresh) {
+            setRegenerateFeedback({
+              kind: "error",
+              message:
+                "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+            });
+          }
           return;
         }
         const data = (await res.json()) as AnalysisResponse;
         if (data.ok && data.analysis) {
           setAnalysis(data.analysis);
+          if (forceRefresh) {
+            if (data.analysis.source === "gemini") {
+              setRegenerateFeedback({
+                kind: "success",
+                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-4-neon"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+              });
+            } else {
+              setRegenerateFeedback({
+                kind: "fallback",
+                message: `Gagal memakai AI (${data.analysis.fallbackReason || "layanan tidak merespons"}). Analisis diperbarui dengan aturan otomatis.`,
+              });
+            }
+          }
         } else {
           setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          if (forceRefresh) {
+            setRegenerateFeedback({
+              kind: "error",
+              message:
+                "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+            });
+          }
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          if (forceRefresh) {
+            setRegenerateFeedback({
+              kind: "error",
+              message:
+                "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+            });
+          }
         }
       } finally {
         if (forceRefresh) {
@@ -372,6 +413,7 @@ export function CompareClient() {
       if (analysisAbortRef.current) {
         analysisAbortRef.current.abort();
       }
+      setRegenerateFeedback(null);
       if (imeis.length < 2) {
         setComparePayload(null);
         setCompareError(null);
@@ -729,7 +771,10 @@ export function CompareClient() {
                     key={opt.value}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setRange(opt.value)}
+                    onClick={() => {
+                      setRegenerateFeedback(null);
+                      setRange(opt.value);
+                    }}
                     className={`brutal-btn ${
                       isSelected
                         ? "bg-[#14332B] text-[#FFFFFF]"
@@ -1045,15 +1090,15 @@ export function CompareClient() {
                         className={`inline-flex items-center px-2.5 py-1 font-bold border-2 border-[#111111] ${
                           analysis.source === "gemini"
                             ? "bg-[#DCFCE7] text-[#14532D]"
-                            : "bg-[#F5F2EB] text-[#111111]"
+                            : "bg-[#FEF3C7] text-[#78350F]"
                         }`}
                       >
                         {analysis.source === "gemini"
-                          ? "Analisis Gemini"
-                          : "Analisis berbasis aturan"}
+                          ? `Dibuat oleh AI · ${analysis.model || "gemini-4-neon"}`
+                          : "Dibuat oleh aturan otomatis"}
                       </span>
                       {analysisLoading && (
-                        <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#92400E] border-2 border-[#111111]">
+                        <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#78350F] border-2 border-[#111111]">
                           Menyempurnakan narasi AI...
                         </span>
                       )}
@@ -1076,11 +1121,33 @@ export function CompareClient() {
                     }
                     className="brutal-btn bg-[#FACC15] text-[#111111] shrink-0"
                   >
-                    {isRegenerating ? "Membuat ulang..." : "Buat ulang analisis"}
+                    {isRegenerating ? "Membuat ulang analisis..." : "Buat ulang analisis"}
                   </button>
                 </div>
 
                 <div className="p-4 sm:p-6 space-y-4">
+                  {regenerateFeedback && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className={`border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
+                        regenerateFeedback.kind === "success"
+                          ? "bg-[#DCFCE7] text-[#14532D]"
+                          : regenerateFeedback.kind === "fallback"
+                          ? "bg-[#FEF3C7] text-[#78350F]"
+                          : "bg-[#FEE2E2] text-[#991B1B]"
+                      }`}
+                    >
+                      {regenerateFeedback.message}
+                    </div>
+                  )}
+
+                  {analysis.source === "rule" && analysis.fallbackReason && (
+                    <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
+                      Catatan: {analysis.fallbackReason}
+                    </p>
+                  )}
+
                   <div className="border-2 border-[#111111] bg-[#F5F2EB] p-4">
                     <p className="text-base font-bold text-[#111111] leading-relaxed max-w-[75ch]">
                       {analysis.ringkasanUtama}

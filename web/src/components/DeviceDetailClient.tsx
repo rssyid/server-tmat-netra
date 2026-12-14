@@ -15,6 +15,7 @@ import {
   formatDecimalId,
   formatDurationId,
   formatPercentId,
+  formatTimeId,
 } from "@/lib/format-id";
 import { Navbar } from "@/components/Navbar";
 import {
@@ -22,7 +23,10 @@ import {
   GpsStatusBadge,
   TmatZoneBadge,
 } from "@/components/StatusBadge";
-import { StationAnalysisPanel } from "@/components/StationAnalysisPanel";
+import {
+  type RegenerateFeedback,
+  StationAnalysisPanel,
+} from "@/components/StationAnalysisPanel";
 import { SensorCharts } from "@/components/SensorCharts";
 
 const StationLocationCard = dynamic(
@@ -82,6 +86,8 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
   const [error, setError] = useState<string | null>(null);
   const [isUpgradingAnalysis, setIsUpgradingAnalysis] = useState<boolean>(false);
   const [isRegeneratingAnalysis, setIsRegeneratingAnalysis] = useState<boolean>(false);
+  const [regenerateFeedback, setRegenerateFeedback] =
+    useState<RegenerateFeedback | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [cooldownSec, setCooldownSec] = useState<number>(0);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
@@ -107,6 +113,7 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
     ) => {
       if (forceRefresh) {
         setIsRegeneratingAnalysis(true);
+        setRegenerateFeedback(null);
       } else {
         setIsUpgradingAnalysis(true);
       }
@@ -124,15 +131,47 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
           signal,
         });
         if (!res.ok) {
+          if (forceRefresh) {
+            setRegenerateFeedback({
+              kind: "error",
+              message:
+                "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+            });
+          }
           return;
         }
         const data = (await res.json()) as AnalysisResponse;
         if (data.ok && data.analysis) {
           setAnalysis(data.analysis);
+          if (forceRefresh) {
+            if (data.analysis.source === "gemini") {
+              setRegenerateFeedback({
+                kind: "success",
+                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-4-neon"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+              });
+            } else {
+              setRegenerateFeedback({
+                kind: "fallback",
+                message: `Gagal memakai AI (${data.analysis.fallbackReason || "layanan tidak merespons"}). Analisis diperbarui dengan aturan otomatis.`,
+              });
+            }
+          }
+        } else if (forceRefresh) {
+          setRegenerateFeedback({
+            kind: "error",
+            message:
+              "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+          });
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          // Keep rule-based analysis gracefully on non-fatal upgrade error
+          if (forceRefresh) {
+            setRegenerateFeedback({
+              kind: "error",
+              message:
+                "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+            });
+          }
         }
       } finally {
         if (forceRefresh) {
@@ -154,6 +193,7 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
       setLoading(true);
       setError(null);
       setIsUpgradingAnalysis(false);
+      setRegenerateFeedback(null);
 
       try {
         const res = await fetch(
@@ -308,7 +348,10 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
                   type="button"
                   aria-pressed={isSelected}
                   disabled={loading && isSelected}
-                  onClick={() => setRange(opt.value)}
+                  onClick={() => {
+                    setRegenerateFeedback(null);
+                    setRange(opt.value);
+                  }}
                   className={`brutal-btn ${
                     isSelected
                       ? "bg-[#14332B] text-[#FFFFFF]"
@@ -503,6 +546,7 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
                 analysis={activeAnalysis}
                 isUpgrading={isUpgradingAnalysis}
                 isRegenerating={isRegeneratingAnalysis}
+                regenerateFeedback={regenerateFeedback}
                 onRegenerate={() => void runAnalysisUpgrade(range, true)}
               />
             )}

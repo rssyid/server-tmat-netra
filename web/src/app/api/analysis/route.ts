@@ -14,6 +14,7 @@ import {
 import type { AnalysisRequest, AnalysisResponse, TimeRange } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 45;
 
 const VALID_RANGES = new Set<TimeRange>(["24h", "7d", "30d"]);
 

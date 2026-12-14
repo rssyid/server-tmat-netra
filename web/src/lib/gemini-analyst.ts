@@ -21,8 +21,15 @@ import type {
   TimeRange,
 } from "./types";
 
-const GEMINI_TIMEOUT_MS = 8_000;
+const DEFAULT_GEMINI_MODEL = "gemini-4-neon";
+const GEMINI_TIMEOUT_MS = 25_000;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
+
+const FALLBACK_REASON_MISSING_KEY = "API key Gemini belum diatur di server";
+const FALLBACK_REASON_TIMEOUT = "Waktu tunggu respons AI melewati 25 detik";
+const FALLBACK_REASON_QUOTA_OR_AUTH = "Batas kuota atau izin API Gemini tercapai";
+const FALLBACK_REASON_INVALID_JSON = "Format jawaban AI tidak lengkap";
+const FALLBACK_REASON_CONNECTION = "Koneksi ke API Gemini gagal";
 
 const SYSTEM_INSTRUCTION = `Kamu adalah analis hidrologi gambut untuk tim lapangan dan operator KPN Plantations.
 Tugasmu adalah meringkas data terverifikasi dari sensor TMAT (Tinggi Muka Air Tanah), curah hujan, kelembaban tanah, dan GPS menjadi laporan Bahasa Indonesia polos yang langsung dapat ditindaklanjuti.
@@ -106,7 +113,8 @@ function sanitizeAnalysisResult(
     catatanPerangkat?: unknown;
     langkahLapangan?: unknown;
   },
-  fallback: PlainAnalysisResult
+  fallback: PlainAnalysisResult,
+  model: string
 ): PlainAnalysisResult {
   const ringkasan =
     typeof raw.ringkasanUtama === "string" && raw.ringkasanUtama.trim()
@@ -141,21 +149,67 @@ function sanitizeAnalysisResult(
     catatanPerangkat: perangkat,
     langkahLapangan,
     source: "gemini",
+    model,
     generatedAtIso: new Date().toISOString(),
   };
 }
 
 function sanitizeDeterministicResult(
-  res: PlainAnalysisResult
+  res: PlainAnalysisResult,
+  fallbackReason?: string
 ): PlainAnalysisResult {
+  const cleanReason = fallbackReason
+    ? sanitizePlainIndonesian(fallbackReason)
+    : undefined;
+
   return {
     ringkasanUtama: sanitizePlainIndonesian(res.ringkasanUtama),
     analisisHidrologi: sanitizePlainIndonesian(res.analisisHidrologi),
     catatanPerangkat: sanitizePlainIndonesian(res.catatanPerangkat),
     langkahLapangan: res.langkahLapangan.map(sanitizePlainIndonesian),
     source: "rule",
+    ...(cleanReason ? { fallbackReason: cleanReason } : {}),
     generatedAtIso: res.generatedAtIso,
   };
+}
+
+function classifyGeminiError(error: unknown): string {
+  if (error instanceof SyntaxError) {
+    return FALLBACK_REASON_INVALID_JSON;
+  }
+
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (status === 429 || status === 401 || status === 403) {
+    return FALLBACK_REASON_QUOTA_OR_AUTH;
+  }
+
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const name = error instanceof Error ? error.name : "";
+
+  if (
+    name === "AbortError" ||
+    /\b(timeout|timed out|abort|aborted)\b/i.test(message)
+  ) {
+    return FALLBACK_REASON_TIMEOUT;
+  }
+
+  if (
+    /\b(429|401|403)\b|quota|rate[\s_-]?limit|resource[\s_-]?exhausted|permission|unauthorized|forbidden/i.test(
+      message
+    )
+  ) {
+    return FALLBACK_REASON_QUOTA_OR_AUTH;
+  }
+
+  return FALLBACK_REASON_CONNECTION;
 }
 
 async function callGeminiWithTimeout(
@@ -164,13 +218,15 @@ async function callGeminiWithTimeout(
 ): Promise<PlainAnalysisResult> {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
-    return sanitizeDeterministicResult(fallback);
+    return sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY);
   }
 
-  const model = (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim();
+  const model =
+    (process.env.GEMINI_MODEL || "").trim() || DEFAULT_GEMINI_MODEL;
   const ai = new GoogleGenAI({ apiKey });
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  let raceTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini):\n${JSON.stringify(
@@ -190,13 +246,16 @@ async function callGeminiWithTimeout(
         },
       }),
       new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error("Gemini timeout")), GEMINI_TIMEOUT_MS);
+        raceTimeoutHandle = setTimeout(
+          () => reject(new Error("Gemini timeout")),
+          GEMINI_TIMEOUT_MS
+        );
       }),
     ]);
 
     const rawText = response.text?.trim();
     if (!rawText) {
-      return sanitizeDeterministicResult(fallback);
+      return sanitizeDeterministicResult(fallback, FALLBACK_REASON_INVALID_JSON);
     }
 
     const parsed = JSON.parse(rawText) as {
@@ -204,20 +263,27 @@ async function callGeminiWithTimeout(
       analisisHidrologi?: unknown;
       catatanPerangkat?: unknown;
       langkahLapangan?: unknown;
-    };
+    } | null;
 
     if (
+      !parsed ||
+      typeof parsed !== "object" ||
       typeof parsed.ringkasanUtama !== "string" ||
-      typeof parsed.analisisHidrologi !== "string"
+      !parsed.ringkasanUtama.trim() ||
+      typeof parsed.analisisHidrologi !== "string" ||
+      !parsed.analisisHidrologi.trim()
     ) {
-      return sanitizeDeterministicResult(fallback);
+      return sanitizeDeterministicResult(fallback, FALLBACK_REASON_INVALID_JSON);
     }
 
-    return sanitizeAnalysisResult(parsed, fallback);
-  } catch {
-    return sanitizeDeterministicResult(fallback);
+    return sanitizeAnalysisResult(parsed, fallback, model);
+  } catch (error) {
+    return sanitizeDeterministicResult(fallback, classifyGeminiError(error));
   } finally {
     clearTimeout(timeoutHandle);
+    if (raceTimeoutHandle !== undefined) {
+      clearTimeout(raceTimeoutHandle);
+    }
   }
 }
 
@@ -229,7 +295,10 @@ export async function generateOverviewAnalysis(
   const fallback = buildDeterministicOverviewAnalysis(payload);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
-    return { analysis: sanitizeDeterministicResult(fallback), cached: false };
+    return {
+      analysis: sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY),
+      cached: false,
+    };
   }
 
   const { value, cached } = await getOrSetCache<PlainAnalysisResult>(
@@ -304,7 +373,10 @@ export async function generateStationAnalysis(
   const fallback = buildDeterministicStationAnalysis(station, metrics);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
-    return { analysis: sanitizeDeterministicResult(fallback), cached: false };
+    return {
+      analysis: sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY),
+      cached: false,
+    };
   }
 
   const { value, cached } = await getOrSetCache<PlainAnalysisResult>(
@@ -381,7 +453,10 @@ export async function generateCompareAnalysis(
   const fallback = buildDeterministicCompareAnalysis(entries, range);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
-    return { analysis: sanitizeDeterministicResult(fallback), cached: false };
+    return {
+      analysis: sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY),
+      cached: false,
+    };
   }
 
   const { value, cached } = await getOrSetCache<PlainAnalysisResult>(
