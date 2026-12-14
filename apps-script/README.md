@@ -102,3 +102,10 @@ Agar Telegram dapat mengirim klik tombol dan perintah Anda ke Google Apps Script
 2. Ketuk tombol **Cek kondisi terakhir per PT >**.
 3. Ketuk tombol **Riau (2 PT) >**, lalu ketuk **THIP**.
 4. Bot langsung menampilkan pesan konfirmasi, dan sekitar 25 detik kemudian akan masuk 1 pesan teks polos khusus PT THIP yang siap langsung Anda salin atau teruskan ke WhatsApp.
+
+### Memperbarui kode Web App di kemudian hari
+
+1. Tempel kode terbaru dari `apps-script/trigger_tmat.gs` ke `Code.gs` di Google Apps Script, lalu simpan (`Ctrl+S`).
+2. Pilih **Deploy** > **Manage deployments**, lalu ketuk ikon **Edit** (pensil) pada deployment yang aktif.
+3. Ubah **Version** menjadi **New version**, lalu pilih **Deploy** agar URL `/exec` tetap sama.
+4. Kembali ke **Editor**, jalankan fungsi `setupTelegramWebhook` sekali untuk membersihkan antrean pesan lama, lalu jalankan `checkTelegramWebhookStatus` bila ingin memastikan `pending_update_count` sudah `0`.

@@ -546,21 +546,69 @@ function _handleTextMessage(message) {
   _sendTelegramMessage(chatId, fallbackView.text, fallbackView.reply_markup);
 }
 
+function _isDuplicateUpdate(updateId) {
+  if (updateId === undefined || updateId === null) {
+    return false;
+  }
+
+  const key = 'tg_upd_' + String(updateId);
+  const cache = CacheService.getScriptCache();
+  if (cache.get(key)) {
+    return true;
+  }
+
+  const lock = LockService.getScriptLock();
+  const hasLock = lock.tryLock(3000);
+  try {
+    if (cache.get(key)) {
+      return true;
+    }
+
+    const props = _getScriptProps();
+    const rawList = props.getProperty('PROCESSED_UPDATE_IDS') || '';
+    const seen = rawList ? rawList.split(',').filter(Boolean) : [];
+    const strId = String(updateId);
+    if (seen.indexOf(strId) !== -1) {
+      cache.put(key, '1', 21600);
+      return true;
+    }
+
+    cache.put(key, '1', 21600);
+    seen.push(strId);
+    const trimmed = seen.slice(-50);
+    props.setProperty('PROCESSED_UPDATE_IDS', trimmed.join(','));
+    return false;
+  } finally {
+    if (hasLock) {
+      lock.releaseLock();
+    }
+  }
+}
+
+function doGet() {
+  return HtmlService.createHtmlOutput('OK');
+}
+
 function doPost(e) {
   try {
     const expectedSecret = (_getScriptProps().getProperty('TELEGRAM_WEBHOOK_SECRET') || '').trim();
     const receivedSecret = (e && e.parameter && e.parameter.secret) || '';
     if (!expectedSecret || receivedSecret !== expectedSecret) {
       Logger.log('Permintaan webhook ditolak karena parameter secret tidak cocok.');
-      return ContentService.createTextOutput('OK');
+      return HtmlService.createHtmlOutput('OK');
     }
 
     const rawBody = e && e.postData && e.postData.contents;
     if (!rawBody) {
-      return ContentService.createTextOutput('OK');
+      return HtmlService.createHtmlOutput('OK');
     }
 
     const update = JSON.parse(rawBody);
+    if (_isDuplicateUpdate(update.update_id)) {
+      Logger.log('Melewati update_id duplikat: ' + update.update_id);
+      return HtmlService.createHtmlOutput('OK');
+    }
+
     if (update.callback_query) {
       _handleCallbackQuery(update.callback_query);
     } else if (update.message && update.message.text) {
@@ -569,7 +617,7 @@ function doPost(e) {
   } catch (err) {
     Logger.log('Error pada doPost webhook: ' + err);
   }
-  return ContentService.createTextOutput('OK');
+  return HtmlService.createHtmlOutput('OK');
 }
 
 function setupTelegramWebhook() {
@@ -609,6 +657,19 @@ function setupTelegramWebhook() {
     ],
   });
   Logger.log('Hasil setMyCommands ok=' + Boolean(cmdRes && cmdRes.ok));
+}
+
+function checkTelegramWebhookStatus() {
+  const info = _callTelegramApi('getWebhookInfo', {});
+  const result = (info && info.result) || {};
+  Logger.log(
+    JSON.stringify({
+      ok: Boolean(info && info.ok),
+      pending_update_count: result.pending_update_count || 0,
+      last_error_message: result.last_error_message || '',
+      has_custom_certificate: Boolean(result.has_custom_certificate),
+    })
+  );
 }
 
 function removeTelegramWebhook() {
