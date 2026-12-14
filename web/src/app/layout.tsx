@@ -1,28 +1,9 @@
 import type { Metadata } from "next";
-import { Archivo, Azeret_Mono, Public_Sans } from "next/font/google";
+import "@fontsource-variable/archivo";
+import "@fontsource-variable/public-sans";
+import "@fontsource-variable/azeret-mono";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
-
-const archivo = Archivo({
-  subsets: ["latin"],
-  weight: ["700", "800"],
-  variable: "--font-archivo",
-  display: "swap",
-});
-
-const publicSans = Public_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-public-sans",
-  display: "swap",
-});
-
-const azeretMono = Azeret_Mono({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-azeret-mono",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Pantauan TMAT Netra360 | Pemantauan Tinggi Muka Air Tanah",
@@ -36,10 +17,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="id"
-      className={`${archivo.variable} ${publicSans.variable} ${azeretMono.variable}`}
-    >
+    <html lang="id">
       <body className="min-h-screen antialiased">
         <a href="#main-content" className="skip-link">
           Langsung ke konten utama

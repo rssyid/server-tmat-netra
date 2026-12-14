@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
 :root {
+  --font-archivo: "Archivo Variable";
+  --font-public-sans: "Public Sans Variable";
+  --font-azeret-mono: "Azeret Mono Variable";
   --color-canvas: #f5f2eb;
   --color-card: #ffffff;
   --color-ink: #111111;

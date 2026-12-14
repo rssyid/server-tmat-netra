@@ -10,6 +10,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/azeret-mono": "^5.3.1",
+    "@fontsource-variable/public-sans": "^5.3.1",
     "@google/genai": "^1.0.0",
     "@vercel/functions": "^2.0.0",
     "leaflet": "^1.9.4",
