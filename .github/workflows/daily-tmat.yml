@@ -84,6 +84,8 @@ jobs:
           SMTP_FROM: ${{ secrets.SMTP_FROM }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GAS_WEB_APP_URL: ${{ secrets.GAS_WEB_APP_URL }}
+          GAS_INGEST_SECRET: ${{ secrets.GAS_INGEST_SECRET }}
           INPUT_FILTER_PT: ${{ inputs.filter_pt }}
           ACTIVE_MAX_HOURS: '3'
           LATE_MAX_HOURS: '24'
@@ -94,7 +96,7 @@ jobs:
           EMAIL_MODE: 'smtp'
         run: |
           set -o pipefail
-          ARGS=("--send-smtp" "--send-telegram")
+          ARGS=("--send-smtp" "--send-telegram" "--push-sheets")
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             ARGS+=("--no-save-state")
           fi

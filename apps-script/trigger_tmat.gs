@@ -10,6 +10,67 @@ const REGION_PT_MAP = {
 
 const ALL_PTS = ['THIP', 'JJP', 'GAN', 'PTW', 'BAS', 'NJP', 'PANP', 'PLD', 'SAM', 'SUM'];
 
+const SHEET_LATEST_STATIONS = 'latest_stations';
+const SHEET_LATEST_PT_MESSAGES = 'latest_pt_messages';
+const SHEET_HISTORY_RUNS = 'history_runs';
+const SHEET_HISTORY_STATIONS = 'history_stations';
+
+const HEADERS_LATEST_STATIONS = [
+  'checked_at_wib',
+  'station_name',
+  'imei',
+  'region',
+  'pt',
+  'estate',
+  'block',
+  'status',
+  'change_label',
+  'last_timestamp_wib',
+  'last_timestamp_str',
+  'age_hours',
+  'duration_text',
+  'last_value_cm',
+  'source_window',
+];
+
+const HEADERS_LATEST_PT_MESSAGES = [
+  'checked_at_wib',
+  'checked_at_label',
+  'key',
+  'region',
+  'total',
+  'aktif',
+  'terlambat',
+  'tidak_kirim',
+  'message_text',
+];
+
+const HEADERS_HISTORY_RUNS = [
+  'checked_at_wib',
+  'trigger_source',
+  'total',
+  'aktif',
+  'terlambat',
+  'tidak_kirim',
+  'problem_pts',
+  'problem_stations',
+];
+
+const HEADERS_HISTORY_STATIONS = [
+  'checked_at_wib',
+  'station_name',
+  'imei',
+  'region',
+  'pt',
+  'estate',
+  'block',
+  'status',
+  'change_label',
+  'last_timestamp_wib',
+  'last_value_cm',
+  'duration_text',
+];
+
 function _getScriptProps() {
   return PropertiesService.getScriptProperties();
 }
@@ -140,6 +201,258 @@ function setupDailyTrigger() {
   Logger.log('Total trigger aktif sekarang: ' + active.length);
 }
 
+function _ensureTab(ss, sheetName, headers) {
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function _getDatabaseSpreadsheet() {
+  const spreadsheetId = (_getScriptProps().getProperty('SPREADSHEET_ID') || '').trim();
+  if (!spreadsheetId) {
+    return null;
+  }
+  return SpreadsheetApp.openById(spreadsheetId);
+}
+
+function setupSheetsDatabase() {
+  const props = _getScriptProps();
+  let spreadsheetId = (props.getProperty('SPREADSHEET_ID') || '').trim();
+  let ss;
+
+  if (spreadsheetId) {
+    ss = SpreadsheetApp.openById(spreadsheetId);
+  } else {
+    ss = SpreadsheetApp.create('Database Pantauan TMAT Netra360');
+    spreadsheetId = ss.getId();
+    props.setProperty('SPREADSHEET_ID', spreadsheetId);
+  }
+
+  _ensureTab(ss, SHEET_LATEST_STATIONS, HEADERS_LATEST_STATIONS);
+  _ensureTab(ss, SHEET_LATEST_PT_MESSAGES, HEADERS_LATEST_PT_MESSAGES);
+  _ensureTab(ss, SHEET_HISTORY_RUNS, HEADERS_HISTORY_RUNS);
+  _ensureTab(ss, SHEET_HISTORY_STATIONS, HEADERS_HISTORY_STATIONS);
+
+  const defaultSheet = ss.getSheetByName('Sheet1');
+  if (defaultSheet && ss.getSheets().length > 1 && defaultSheet.getLastRow() <= 1) {
+    ss.deleteSheet(defaultSheet);
+  }
+
+  let ingestSecret = (props.getProperty('GAS_INGEST_SECRET') || '').trim();
+  if (!ingestSecret) {
+    ingestSecret = Utilities.getUuid().replace(/-/g, '');
+    props.setProperty('GAS_INGEST_SECRET', ingestSecret);
+  }
+
+  Logger.log('Database Google Sheets siap dipakai: ' + ss.getUrl());
+  Logger.log(
+    'Properti SPREADSHEET_ID dan GAS_INGEST_SECRET sudah tersimpan di Project Settings > Script Properties.'
+  );
+}
+
+function _overwriteSheetRows(sheet, headers, rowValues) {
+  const existingRows = sheet.getLastRow();
+  const existingCols = Math.max(sheet.getLastColumn(), headers.length);
+  if (existingRows >= 2) {
+    sheet.getRange(2, 1, existingRows - 1, existingCols).clearContent();
+  }
+  if (existingRows === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  if (rowValues.length > 0) {
+    sheet.getRange(2, 1, rowValues.length, headers.length).setValues(rowValues);
+  }
+}
+
+function _handleIngestPayload(payload) {
+  const lock = LockService.getScriptLock();
+  const hasLock = lock.tryLock(15000);
+  if (!hasLock) {
+    return { ok: false, error: 'Database sedang sibuk; coba ulang beberapa detik lagi.' };
+  }
+
+  try {
+    const ss = _getDatabaseSpreadsheet();
+    if (!ss) {
+      return {
+        ok: false,
+        error: 'SPREADSHEET_ID belum diset. Jalankan setupSheetsDatabase terlebih dahulu.',
+      };
+    }
+
+    const checkedAtWib = String(payload.checked_at_wib || '');
+    const checkedAtLabel = String(payload.checked_at_label || '');
+    const triggerSource = String(payload.trigger_source || 'github_actions');
+    const counts = payload.counts || {};
+    const stations = Array.isArray(payload.stations) ? payload.stations : [];
+    const ptMessages = Array.isArray(payload.pt_messages) ? payload.pt_messages : [];
+    const summaryMessage = String(payload.summary_message || '');
+
+    const latestStationSheet = _ensureTab(ss, SHEET_LATEST_STATIONS, HEADERS_LATEST_STATIONS);
+    const latestStationRows = stations.map(function (st) {
+      return [
+        checkedAtWib,
+        st.station_name || '',
+        String(st.imei || ''),
+        st.region || '',
+        st.pt || '',
+        st.estate || '',
+        st.block || '',
+        st.status || '',
+        st.change_label || '',
+        st.last_timestamp_wib || '',
+        st.last_timestamp_str || '',
+        st.age_hours === '' || st.age_hours === null || st.age_hours === undefined ? '' : st.age_hours,
+        st.duration_text || '',
+        st.last_value_cm === '' || st.last_value_cm === null || st.last_value_cm === undefined
+          ? ''
+          : st.last_value_cm,
+        st.source_window || '',
+      ];
+    });
+    _overwriteSheetRows(latestStationSheet, HEADERS_LATEST_STATIONS, latestStationRows);
+
+    const latestPtSheet = _ensureTab(ss, SHEET_LATEST_PT_MESSAGES, HEADERS_LATEST_PT_MESSAGES);
+    const ptRows = [
+      [
+        checkedAtWib,
+        checkedAtLabel,
+        'SUMMARY',
+        'Semua wilayah',
+        counts.total || 0,
+        counts.aktif || 0,
+        counts.terlambat || 0,
+        counts.tidak_kirim || 0,
+        summaryMessage,
+      ],
+    ];
+    for (let i = 0; i < ptMessages.length; i++) {
+      const item = ptMessages[i];
+      ptRows.push([
+        checkedAtWib,
+        checkedAtLabel,
+        String(item.pt || '').toUpperCase(),
+        item.region || '',
+        item.total || 0,
+        item.aktif || 0,
+        item.terlambat || 0,
+        item.tidak_kirim || 0,
+        item.message_text || '',
+      ]);
+    }
+    _overwriteSheetRows(latestPtSheet, HEADERS_LATEST_PT_MESSAGES, ptRows);
+
+    const historyRunsSheet = _ensureTab(ss, SHEET_HISTORY_RUNS, HEADERS_HISTORY_RUNS);
+    const problemPtsStr = Array.isArray(payload.problem_pts) ? payload.problem_pts.join(', ') : '';
+    const problemStationsStr = Array.isArray(payload.problem_stations)
+      ? payload.problem_stations.join(', ')
+      : '';
+    historyRunsSheet.appendRow([
+      checkedAtWib,
+      triggerSource,
+      counts.total || 0,
+      counts.aktif || 0,
+      counts.terlambat || 0,
+      counts.tidak_kirim || 0,
+      problemPtsStr,
+      problemStationsStr,
+    ]);
+
+    const historyStationsSheet = _ensureTab(ss, SHEET_HISTORY_STATIONS, HEADERS_HISTORY_STATIONS);
+    const historyRows = stations.map(function (st) {
+      return [
+        checkedAtWib,
+        st.station_name || '',
+        String(st.imei || ''),
+        st.region || '',
+        st.pt || '',
+        st.estate || '',
+        st.block || '',
+        st.status || '',
+        st.change_label || '',
+        st.last_timestamp_wib || '',
+        st.last_value_cm === '' || st.last_value_cm === null || st.last_value_cm === undefined
+          ? ''
+          : st.last_value_cm,
+        st.duration_text || '',
+      ];
+    });
+    if (historyRows.length > 0) {
+      const nextRow = historyStationsSheet.getLastRow() + 1;
+      historyStationsSheet
+        .getRange(nextRow, 1, historyRows.length, HEADERS_HISTORY_STATIONS.length)
+        .setValues(historyRows);
+    }
+
+    return {
+      ok: true,
+      checked_at_wib: checkedAtWib,
+      saved_stations: latestStationRows.length,
+      saved_pts: ptMessages.length,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _readLatestMessagesMap() {
+  try {
+    const ss = _getDatabaseSpreadsheet();
+    if (!ss) {
+      return null;
+    }
+    const sheet = ss.getSheetByName(SHEET_LATEST_PT_MESSAGES);
+    if (!sheet || sheet.getLastRow() < 2) {
+      return null;
+    }
+    const values = sheet.getDataRange().getValues();
+    const byKey = {};
+    let checkedAtLabel = '';
+
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i];
+      const key = String(row[2] || '').trim().toUpperCase();
+      if (!key) {
+        continue;
+      }
+      if (!checkedAtLabel && row[1]) {
+        checkedAtLabel = String(row[1]);
+      }
+      byKey[key] = {
+        checkedAtWib: String(row[0] || ''),
+        checkedAtLabel: String(row[1] || ''),
+        key: key,
+        region: String(row[3] || ''),
+        total: row[4],
+        aktif: row[5],
+        terlambat: row[6],
+        tidak_kirim: row[7],
+        messageText: String(row[8] || ''),
+      };
+    }
+
+    if (Object.keys(byKey).length === 0) {
+      return null;
+    }
+    return {
+      checkedAtLabel: checkedAtLabel,
+      byKey: byKey,
+    };
+  } catch (err) {
+    Logger.log('Gagal membaca cache database Google Sheets: ' + err);
+    return null;
+  }
+}
+
 function _getTelegramToken() {
   const token = (_getScriptProps().getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   if (!token) {
@@ -246,13 +559,29 @@ function _buildBackToMenuMarkup() {
   };
 }
 
-function _buildHomeMenu() {
+function _buildRefreshOfferMarkup() {
   return {
-    text: 'Menu pantauan TMAT Netra360\nPilih aksi yang ingin Anda jalankan:',
+    inline_keyboard: [
+      [{ text: 'Segarkan data dari Netra360 (~25 dtk)', callback_data: 'run:all' }],
+      [{ text: '< Buka menu utama', callback_data: 'menu:home' }],
+    ],
+  };
+}
+
+function _buildHomeMenu() {
+  const dbMap = _readLatestMessagesMap();
+  const statusLine =
+    dbMap && dbMap.checkedAtLabel
+      ? 'Data terakhir di database: ' + dbMap.checkedAtLabel
+      : 'Database belum terisi. Pilih Segarkan data untuk pengisian awal.';
+
+  return {
+    text: 'Menu pantauan TMAT Netra360\n' + statusLine + '\nPilih aksi yang ingin Anda jalankan:',
     reply_markup: {
       inline_keyboard: [
-        [{ text: 'Cek kondisi terakhir per PT >', callback_data: 'menu:regions' }],
-        [{ text: 'Cek semua PT dan Excel (Telegram)', callback_data: 'run:all' }],
+        [{ text: 'Cek kondisi terakhir per PT (Instan) >', callback_data: 'menu:regions' }],
+        [{ text: 'Ringkasan semua PT (Instan)', callback_data: 'db:summary' }],
+        [{ text: 'Segarkan data dari Netra360 (~25 dtk)', callback_data: 'run:all' }],
         [{ text: 'Kirim lengkap (Email dan Telegram)', callback_data: 'run:all_email' }],
         [{ text: 'Panduan perintah', callback_data: 'menu:help' }],
       ],
@@ -264,7 +593,7 @@ function _buildRegionsMenu() {
   const riauCount = REGION_PT_MAP.Riau.length;
   const kalbarCount = REGION_PT_MAP.Kalbar.length;
   return {
-    text: 'Pilih wilayah untuk mengambil kondisi terakhir per PT:',
+    text: 'Pilih wilayah untuk mengambil kondisi terakhir per PT dari database:',
     reply_markup: {
       inline_keyboard: [
         [
@@ -280,7 +609,7 @@ function _buildRegionsMenu() {
 
 function _buildRegionPtMenu(regionName) {
   const pts = REGION_PT_MAP[regionName] || [];
-  const rows = _chunkButtons(pts, 3, 'run:pt:');
+  const rows = _chunkButtons(pts, 3, 'db:pt:');
   rows.push([
     { text: '< Kembali ke wilayah', callback_data: 'menu:regions' },
     { text: 'Menu utama', callback_data: 'menu:home' },
@@ -289,7 +618,7 @@ function _buildRegionPtMenu(regionName) {
     text:
       'Wilayah ' +
       regionName +
-      '\nPilih PT untuk mengambil kondisi terakhir. Pesan hasil siap langsung diteruskan ke WhatsApp PIC.',
+      '\nKetuk PT untuk langsung menerima pesan siap teruskan dari database (~1 detik):',
     reply_markup: {
       inline_keyboard: rows,
     },
@@ -297,13 +626,13 @@ function _buildRegionPtMenu(regionName) {
 }
 
 function _buildAllPtMenu() {
-  const rows = _chunkButtons(ALL_PTS, 3, 'run:pt:');
+  const rows = _chunkButtons(ALL_PTS, 3, 'db:pt:');
   rows.push([
     { text: '< Kembali ke wilayah', callback_data: 'menu:regions' },
     { text: 'Menu utama', callback_data: 'menu:home' },
   ]);
   return {
-    text: 'Semua perusahaan (10 PT)\nPilih PT untuk mengambil kondisi terakhir:',
+    text: 'Semua perusahaan (10 PT)\nKetuk PT untuk langsung menerima pesan siap teruskan dari database (~1 detik):',
     reply_markup: {
       inline_keyboard: rows,
     },
@@ -314,11 +643,15 @@ function _buildHelpMenu(chatId) {
   const helpText = [
     'Panduan perintah bot TMAT Netra360',
     '',
-    'Perintah yang tersedia:',
+    'Perintah instan (membaca database Google Sheets):',
     '/menu : buka tombol menu pilihan per PT',
-    '/cek : ambil laporan semua PT dan Excel ke Telegram',
-    '/cek THIP : ambil kondisi terakhir khusus PT THIP',
-    '/kirim_semua : kirim laporan ke Email dan Telegram',
+    '/cek : lihat ringkasan semua PT terakhir',
+    '/cek THIP : lihat kondisi terakhir khusus PT THIP',
+    '',
+    'Perintah tarik data baru dari Netra360:',
+    '/segarkan : ambil data terbaru ke database dan Telegram (~25 detik)',
+    '/segarkan THIP : tarik data terbaru khusus PT THIP (~25 detik)',
+    '/kirim_semua : kirim laporan terbaru ke Email dan Telegram',
     '/bantuan : lihat panduan ini dan Chat ID Anda',
     '',
     'Chat ID Anda: ' + chatId,
@@ -330,6 +663,49 @@ function _buildHelpMenu(chatId) {
       inline_keyboard: [[{ text: '< Kembali ke menu utama', callback_data: 'menu:home' }]],
     },
   };
+}
+
+function _replyInstantSummary(chatId) {
+  const dbMap = _readLatestMessagesMap();
+  if (!dbMap || !dbMap.byKey.SUMMARY || !dbMap.byKey.SUMMARY.messageText) {
+    _sendTelegramMessage(
+      chatId,
+      'Data ringkasan belum tersedia di database.\nKetuk tombol di bawah untuk mengambil data pertama dari Netra360.',
+      _buildRefreshOfferMarkup()
+    );
+    return;
+  }
+  _sendTelegramMessage(chatId, dbMap.byKey.SUMMARY.messageText);
+}
+
+function _replyInstantPt(chatId, cleanPt) {
+  const dbMap = _readLatestMessagesMap();
+  if (!dbMap) {
+    _sendTelegramMessage(
+      chatId,
+      'Database belum memiliki data TMAT.\nKetuk tombol di bawah untuk mengambil data pertama dari Netra360.',
+      _buildRefreshOfferMarkup()
+    );
+    return;
+  }
+
+  const entry = dbMap.byKey[cleanPt];
+  if (!entry || !entry.messageText) {
+    const availablePts = Object.keys(dbMap.byKey).filter(function (k) {
+      return k !== 'SUMMARY';
+    });
+    _sendTelegramMessage(
+      chatId,
+      'Kode PT "' +
+        cleanPt +
+        '" belum ditemukan di database.\n\nKode PT yang tersedia:\n' +
+        availablePts.sort().join(', '),
+      _buildRefreshOfferMarkup()
+    );
+    return;
+  }
+
+  _sendTelegramMessage(chatId, entry.messageText);
 }
 
 function _dispatchOnDemand(chatId, options) {
@@ -411,12 +787,32 @@ function _handleCallbackQuery(callbackQuery) {
     return;
   }
 
+  if (data === 'db:summary') {
+    _answerCallbackQuery(callbackId, 'Membuka ringkasan terakhir...');
+    _replyInstantSummary(chatId);
+    return;
+  }
+
+  if (data.indexOf('db:pt:') === 0) {
+    const cleanPt = data
+      .slice('db:pt:'.length)
+      .replace(/[^A-Za-z0-9]/g, '')
+      .toUpperCase();
+    if (!cleanPt) {
+      _answerCallbackQuery(callbackId, 'Kode PT tidak valid.');
+      return;
+    }
+    _answerCallbackQuery(callbackId, 'Membuka data PT ' + cleanPt + '...');
+    _replyInstantPt(chatId, cleanPt);
+    return;
+  }
+
   if (data === 'run:all') {
-    _answerCallbackQuery(callbackId, 'Memicu laporan semua PT...');
+    _answerCallbackQuery(callbackId, 'Menyegarkan data dari Netra360...');
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT dari Netra360. Pesan dan file Excel akan masuk sekitar 25 detik lagi.',
+      'Permintaan diterima. Sistem sedang mengambil data terbaru semua PT dari Netra360, memperbarui database Google Sheets, dan mengirim laporan beserta file Excel sekitar 25 detik lagi.',
       _buildBackToMenuMarkup()
     );
     _dispatchOnDemand(chatId, { filterPt: '', skipEmail: true, sendExcel: true });
@@ -428,7 +824,7 @@ function _handleCallbackQuery(callbackQuery) {
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk dikirim ke Email dan Telegram sekitar 25 detik lagi.',
+      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk memperbarui database dan mengirim ke Email serta Telegram sekitar 25 detik lagi.',
       _buildBackToMenuMarkup()
     );
     _dispatchOnDemand(chatId, { filterPt: '', skipEmail: false, sendExcel: true });
@@ -444,11 +840,11 @@ function _handleCallbackQuery(callbackQuery) {
       _answerCallbackQuery(callbackId, 'Kode PT tidak valid.');
       return;
     }
-    _answerCallbackQuery(callbackId, 'Mengambil data PT ' + cleanPt + '...');
+    _answerCallbackQuery(callbackId, 'Mengambil data live PT ' + cleanPt + '...');
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang mengambil kondisi terakhir PT ' +
+      'Permintaan diterima. Sistem sedang menarik kondisi terbaru PT ' +
         cleanPt +
         ' dari Netra360. Pesan siap teruskan akan masuk sekitar 25 detik lagi.',
       _buildBackToMenuMarkup()
@@ -512,11 +908,30 @@ function _handleTextMessage(message) {
         );
         return;
       }
+      _replyInstantPt(chatId, cleanPt);
+      return;
+    }
+
+    _replyInstantSummary(chatId);
+    return;
+  }
+
+  if (cmd === '/segarkan' || cmd === '/refresh') {
+    if (arg) {
+      const cleanPt = arg.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (!cleanPt) {
+        _sendTelegramMessage(
+          chatId,
+          'Kode PT belum terbaca. Contoh penulisan yang benar: /segarkan THIP, atau /segarkan saja.',
+          _buildBackToMenuMarkup()
+        );
+        return;
+      }
       _sendTelegramMessage(
         chatId,
-        'Permintaan diterima. Sistem sedang mengambil kondisi terakhir PT ' +
+        'Permintaan diterima. Sistem sedang menarik data live PT ' +
           cleanPt +
-          ' dari Netra360. Pesan akan masuk sekitar 25 detik lagi.',
+          ' dari Netra360 dan memperbarui database. Pesan akan masuk sekitar 25 detik lagi.',
         _buildBackToMenuMarkup()
       );
       _dispatchOnDemand(chatId, { filterPt: cleanPt, skipEmail: true, sendExcel: false });
@@ -525,7 +940,7 @@ function _handleTextMessage(message) {
 
     _sendTelegramMessage(
       chatId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT dari Netra360. Pesan dan file Excel akan masuk sekitar 25 detik lagi.',
+      'Permintaan diterima. Sistem sedang mengambil data terbaru dari Netra360, memperbarui database Google Sheets, dan mengirim laporan ke Telegram sekitar 25 detik lagi.',
       _buildBackToMenuMarkup()
     );
     _dispatchOnDemand(chatId, { filterPt: '', skipEmail: true, sendExcel: true });
@@ -535,7 +950,7 @@ function _handleTextMessage(message) {
   if (cmd === '/kirim_semua') {
     _sendTelegramMessage(
       chatId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk dikirim ke Email dan Telegram sekitar 25 detik lagi.',
+      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk memperbarui database serta mengirim ke Email dan Telegram sekitar 25 detik lagi.',
       _buildBackToMenuMarkup()
     );
     _dispatchOnDemand(chatId, { filterPt: '', skipEmail: false, sendExcel: true });
@@ -585,37 +1000,66 @@ function _isDuplicateUpdate(updateId) {
   }
 }
 
+function _jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
 function doGet() {
   return HtmlService.createHtmlOutput('OK');
 }
 
 function doPost(e) {
+  const rawBody = e && e.postData && e.postData.contents;
+  let parsed = null;
+  if (rawBody) {
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch (err) {
+      Logger.log('Gagal membaca JSON pada doPost: ' + err);
+    }
+  }
+
+  if (parsed && parsed.action === 'ingest_tmat') {
+    const expectedIngestSecret = (_getScriptProps().getProperty('GAS_INGEST_SECRET') || '').trim();
+    const receivedIngestSecret = String(parsed.secret || '').trim();
+    if (!expectedIngestSecret || receivedIngestSecret !== expectedIngestSecret) {
+      Logger.log('Permintaan ingest_tmat ditolak karena secret tidak cocok.');
+      return _jsonResponse({ ok: false, error: 'Unauthorized' });
+    }
+    try {
+      return _jsonResponse(_handleIngestPayload(parsed));
+    } catch (err) {
+      Logger.log('Error saat menulis database Google Sheets: ' + err);
+      return _jsonResponse({ ok: false, error: String(err) });
+    }
+  }
+
   try {
     const expectedSecret = (_getScriptProps().getProperty('TELEGRAM_WEBHOOK_SECRET') || '').trim();
     const receivedSecret = (e && e.parameter && e.parameter.secret) || '';
     if (!expectedSecret || receivedSecret !== expectedSecret) {
-      Logger.log('Permintaan webhook ditolak karena parameter secret tidak cocok.');
+      Logger.log('Permintaan webhook Telegram ditolak karena parameter secret tidak cocok.');
       return HtmlService.createHtmlOutput('OK');
     }
 
-    const rawBody = e && e.postData && e.postData.contents;
-    if (!rawBody) {
+    if (!parsed) {
       return HtmlService.createHtmlOutput('OK');
     }
 
-    const update = JSON.parse(rawBody);
-    if (_isDuplicateUpdate(update.update_id)) {
-      Logger.log('Melewati update_id duplikat: ' + update.update_id);
+    if (_isDuplicateUpdate(parsed.update_id)) {
+      Logger.log('Melewati update_id duplikat: ' + parsed.update_id);
       return HtmlService.createHtmlOutput('OK');
     }
 
-    if (update.callback_query) {
-      _handleCallbackQuery(update.callback_query);
-    } else if (update.message && update.message.text) {
-      _handleTextMessage(update.message);
+    if (parsed.callback_query) {
+      _handleCallbackQuery(parsed.callback_query);
+    } else if (parsed.message && parsed.message.text) {
+      _handleTextMessage(parsed.message);
     }
   } catch (err) {
-    Logger.log('Error pada doPost webhook: ' + err);
+    Logger.log('Error pada doPost webhook Telegram: ' + err);
   }
   return HtmlService.createHtmlOutput('OK');
 }
@@ -651,7 +1095,8 @@ function setupTelegramWebhook() {
   const cmdRes = _callTelegramApi('setMyCommands', {
     commands: [
       { command: 'menu', description: 'Buka menu tombol pantauan TMAT' },
-      { command: 'cek', description: 'Ambil laporan TMAT terbaru ke Telegram' },
+      { command: 'cek', description: 'Ambil data terakhir dari database (instan)' },
+      { command: 'segarkan', description: 'Tarik data baru dari Netra360 (~25 dtk)' },
       { command: 'kirim_semua', description: 'Kirim laporan ke Email dan Telegram' },
       { command: 'bantuan', description: 'Lihat panduan perintah bot' },
     ],

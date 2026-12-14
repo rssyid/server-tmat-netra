@@ -31,6 +31,7 @@ from src.parser import (
 from src.report_builder import (
     TELEGRAM_MAX_CAPTION_LEN,
     TELEGRAM_MAX_MESSAGE_LEN,
+    build_database_snapshot_payload,
     build_email_html,
     build_error_html,
     build_error_subject,
@@ -44,6 +45,7 @@ from src.report_builder import (
     build_telegram_unknown_pt_message,
     sanitize_windows_subject,
 )
+from src.sheets_client import push_snapshot_to_sheets
 from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
 from src.telegram_sender import send_telegram_document, send_telegram_messages
@@ -834,6 +836,187 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertFalse(summary["telegram_sent"])
             self.assertIsNone(summary["telegram_error"])
             mock_smtp.assert_called_once()
+
+    def test_database_snapshot_payload_includes_all_pts_and_no_em_dash(self) -> None:
+        check_dt = datetime(2026, 12, 14, 6, 15, tzinfo=WIB)
+        rows = build_report_rows(check_dt, self._sample_readings(check_dt))
+        payload = build_database_snapshot_payload(
+            check_time_wib=check_dt,
+            rows=rows,
+            highlights={"newly_offline": [], "newly_late": [], "recovered": []},
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            trigger_source="workflow_dispatch",
+        )
+        self.assertEqual(payload["checked_at_label"], "14 Desember 2026 pukul 06.15 WIB")
+        self.assertEqual(payload["counts"]["total"], 4)
+        self.assertEqual(len(payload["stations"]), 4)
+        pts = {item["pt"]: item for item in payload["pt_messages"]}
+        # Includes both problem PTs (THIP, PLD) and healthy PT (BAS)
+        self.assertEqual(set(pts.keys()), {"THIP", "PLD", "BAS"})
+        self.assertIn("Semua 1 alat mengirim data.", pts["BAS"]["message_text"])
+        serialized = json.dumps(payload, ensure_ascii=False)
+        self.assertNotIn("\u2014", serialized)
+
+    def test_sheets_client_retry_and_secret_redaction(self) -> None:
+        secret = "super-secret-ingest-key"
+
+        class FakeResponse:
+            def __init__(self, status_code: int, body: dict | str):
+                self.status_code = status_code
+                self._body = body
+                self.text = json.dumps(body) if isinstance(body, dict) else body
+
+            def json(self):
+                if isinstance(self._body, str):
+                    raise ValueError("not json")
+                return self._body
+
+        calls: list[dict] = []
+
+        def fake_post(url, json=None, timeout=30, allow_redirects=True):
+            calls.append({"url": url, "json": json, "allow_redirects": allow_redirects})
+            if len(calls) == 1:
+                return FakeResponse(503, "Temporary Google error")
+            return FakeResponse(200, {"ok": True, "saved_stations": 57, "saved_pts": 10})
+
+        with patch("src.sheets_client.requests.post", side_effect=fake_post):
+            res = push_snapshot_to_sheets(
+                web_app_url="https://script.google.com/macros/s/abc/exec",
+                ingest_secret=secret,
+                payload={"checked_at_wib": "2026-12-14T06:15:00+07:00"},
+                max_retries=2,
+                retry_delay=0,
+            )
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["json"]["action"], "ingest_tmat")
+        self.assertEqual(calls[1]["json"]["secret"], secret)
+        self.assertTrue(calls[1]["allow_redirects"])
+
+        def fake_unauthorized(url, json=None, timeout=30, allow_redirects=True):
+            return FakeResponse(200, {"ok": False, "error": f"Unauthorized for {secret}"})
+
+        with patch("src.sheets_client.requests.post", side_effect=fake_unauthorized):
+            with self.assertRaises(RuntimeError) as ctx:
+                push_snapshot_to_sheets(
+                    web_app_url="https://script.google.com/macros/s/abc/exec",
+                    ingest_secret=secret,
+                    payload={},
+                    max_retries=2,
+                    retry_delay=0,
+                )
+        self.assertNotIn(secret, str(ctx.exception))
+        self.assertIn("***", str(ctx.exception))
+
+    def test_run_report_push_sheets_success_skip_and_partial_failure(self) -> None:
+        check_dt = datetime(2026, 12, 14, 6, 15, tzinfo=WIB)
+
+        # 1. Success path writes db_snapshot.json and sets sheets_synced=True
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {
+                        "GAS_WEB_APP_URL": "https://script.google.com/macros/s/abc/exec",
+                        "GAS_INGEST_SECRET": "sec-123",
+                    },
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp"),
+                patch(
+                    "tmat_report.push_snapshot_to_sheets",
+                    return_value={"ok": True, "saved_stations": 4, "saved_pts": 3},
+                ) as mock_push,
+            ):
+                summary = tmat_report.run_report(
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    push_sheets=True,
+                )
+            self.assertTrue(summary["sheets_synced"])
+            self.assertIsNone(summary["sheets_error"])
+            self.assertTrue(Path(summary["db_snapshot_path"]).is_file())
+            mock_push.assert_called_once()
+
+        # 2. Missing Sheets env skips gracefully so email still succeeds
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"GAS_WEB_APP_URL": "", "GAS_INGEST_SECRET": ""},
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+            ):
+                summary = tmat_report.run_report(
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    push_sheets=True,
+                )
+            self.assertTrue(summary["email_sent_via_smtp"])
+            self.assertFalse(summary["sheets_synced"])
+            self.assertIsNone(summary["sheets_error"])
+            mock_smtp.assert_called_once()
+
+        # 3. Sheets failure does not block Email or Telegram, writes sheets_error, then raises
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {
+                        "TELEGRAM_BOT_TOKEN": "tok-test",
+                        "TELEGRAM_CHAT_ID": "99999",
+                        "GAS_WEB_APP_URL": "https://script.google.com/macros/s/abc/exec",
+                        "GAS_INGEST_SECRET": "sec-secret-val",
+                    },
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+                patch("tmat_report.send_telegram_messages", return_value=3) as mock_tg,
+                patch("tmat_report.send_telegram_document", return_value=1),
+                patch(
+                    "tmat_report.push_snapshot_to_sheets",
+                    side_effect=RuntimeError("Sheets down sec-secret-val"),
+                ),
+            ):
+                with self.assertRaises(RuntimeError):
+                    tmat_report.run_report(
+                        force_smtp=True,
+                        to_override="test@example.com",
+                        send_telegram=True,
+                        push_sheets=True,
+                    )
+            mock_smtp.assert_called_once()
+            mock_tg.assert_called_once()
+            saved = json.loads(
+                (root / "reports" / "2026-12-14" / "summary.json").read_text(encoding="utf-8")
+            )
+            self.assertTrue(saved["email_sent_via_smtp"])
+            self.assertTrue(saved["telegram_sent"])
+            self.assertFalse(saved["sheets_synced"])
+            self.assertNotIn("sec-secret-val", saved["sheets_error"])
+            self.assertIn("***", saved["sheets_error"])
 
 
 if __name__ == "__main__":

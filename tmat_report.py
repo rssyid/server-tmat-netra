@@ -17,6 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.netra_client import WIB, NetraClient
 from src.parser import STATUS_ACTIVE, STATUS_LATE, STATUS_OFFLINE, build_report_rows
 from src.report_builder import (
+    build_database_snapshot_payload,
     build_email_html,
     build_error_html,
     build_error_subject,
@@ -27,6 +28,10 @@ from src.report_builder import (
     build_telegram_pt_messages,
     build_telegram_summary_message,
     build_telegram_unknown_pt_message,
+)
+from src.sheets_client import (
+    _sanitize_secret as _sanitize_sheets_secret,
+    push_snapshot_to_sheets,
 )
 from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
@@ -72,6 +77,8 @@ def run_report(
     skip_telegram: bool = False,
     filter_pt: str | None = None,
     send_telegram_excel: bool = True,
+    push_sheets: bool = False,
+    skip_sheets: bool = False,
 ) -> dict:
     load_dotenv(env_path or (PROJECT_ROOT / ".env"), override=False)
 
@@ -88,6 +95,8 @@ def run_report(
             skip_telegram=skip_telegram,
             filter_pt=filter_pt,
             send_telegram_excel=send_telegram_excel,
+            push_sheets=push_sheets,
+            skip_sheets=skip_sheets,
         )
     finally:
         logging.getLogger().removeHandler(log_handler)
@@ -105,6 +114,8 @@ def _run_report_impl(
     skip_telegram: bool = False,
     filter_pt: str | None = None,
     send_telegram_excel: bool = True,
+    push_sheets: bool = False,
+    skip_sheets: bool = False,
 ) -> dict:
     logger = logging.getLogger("tmat_report")
 
@@ -141,12 +152,14 @@ def _run_report_impl(
             "checked_at_wib": check_time_wib.isoformat(),
             "email_sent_via_smtp": False,
             "telegram_sent": False,
+            "sheets_synced": False,
         }
 
     report_dir = PROJECT_ROOT / "reports" / date_slug
     report_dir.mkdir(parents=True, exist_ok=True)
     rows_for_state = None
     checked_for_state = check_time_wib
+    db_snapshot: dict | None = None
     tg_records: list[dict[str, str | None]] = []
     tg_should_attach_excel = False
     telegram_doc_caption = ""
@@ -239,6 +252,26 @@ def _run_report_impl(
 
         telegram_doc_caption = build_telegram_document_caption(checked_dt, rows)
 
+        trigger_source = (
+            f"filter_pt:{clean_filter_pt}"
+            if clean_filter_pt
+            else os.getenv("GITHUB_EVENT_NAME", "manual")
+        )
+        db_snapshot = build_database_snapshot_payload(
+            check_time_wib=checked_dt,
+            rows=rows,
+            highlights=highlights,
+            dashboard_url=dashboard_url,
+            active_max_hours=active_max_hours,
+            base_url=base_url,
+            org_id=org_id,
+            trigger_source=trigger_source,
+        )
+        db_snapshot_path = report_dir / "db_snapshot.json"
+        db_snapshot_path.write_text(
+            json.dumps(db_snapshot, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
         tg_json_path = report_dir / "telegram_messages.json"
         tg_json_path.write_text(
             json.dumps(tg_records, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -274,6 +307,7 @@ def _run_report_impl(
             "html_path": str(html_path.resolve()),
             "xlsx_path": str(xlsx_path.resolve()),
             "telegram_messages_path": str(tg_json_path.resolve()),
+            "db_snapshot_path": str(db_snapshot_path.resolve()),
             "filter_pt": clean_filter_pt,
             "counts": counts,
             "email_sent_via_smtp": False,
@@ -282,6 +316,8 @@ def _run_report_impl(
             "telegram_messages_sent": 0,
             "telegram_document_sent": False,
             "telegram_error": None,
+            "sheets_synced": False,
+            "sheets_error": None,
             "error_message": None,
         }
         logger.info("Laporan sukses dibuat: %s", counts)
@@ -323,6 +359,7 @@ def _run_report_impl(
             "html_path": str(html_path.resolve()),
             "xlsx_path": None,
             "telegram_messages_path": str(tg_json_path.resolve()),
+            "db_snapshot_path": None,
             "filter_pt": clean_filter_pt,
             "counts": None,
             "email_sent_via_smtp": False,
@@ -331,6 +368,8 @@ def _run_report_impl(
             "telegram_messages_sent": 0,
             "telegram_document_sent": False,
             "telegram_error": None,
+            "sheets_synced": False,
+            "sheets_error": None,
             "error_message": str(exc),
         }
 
@@ -408,6 +447,26 @@ def _run_report_impl(
                 logger.error("Pengiriman Telegram gagal: %s", safe_err)
                 summary["telegram_error"] = safe_err
 
+    if summary["status"] == "ok" and db_snapshot is not None and push_sheets and not skip_sheets:
+        gas_url = os.getenv("GAS_WEB_APP_URL", "").strip()
+        gas_secret = os.getenv("GAS_INGEST_SECRET", "").strip()
+        if not gas_url or not gas_secret:
+            logger.warning(
+                "GAS_WEB_APP_URL atau GAS_INGEST_SECRET belum diisi; sinkronisasi Google Sheets dilewati."
+            )
+        else:
+            try:
+                push_snapshot_to_sheets(
+                    web_app_url=gas_url,
+                    ingest_secret=gas_secret,
+                    payload=db_snapshot,
+                )
+                summary["sheets_synced"] = True
+            except Exception as exc:
+                safe_err = _sanitize_sheets_secret(str(exc), gas_secret)
+                logger.error("Sinkronisasi Google Sheets gagal: %s", safe_err)
+                summary["sheets_error"] = safe_err
+
     can_save_state = (
         summary["status"] == "ok"
         and rows_for_state is not None
@@ -430,6 +489,8 @@ def _run_report_impl(
         delivery_errors.append(f"Email: {summary['email_error']}")
     if summary["telegram_error"]:
         delivery_errors.append(f"Telegram: {summary['telegram_error']}")
+    if summary["sheets_error"]:
+        delivery_errors.append(f"Google Sheets: {summary['sheets_error']}")
     if delivery_errors:
         raise RuntimeError("Pengiriman laporan gagal: " + "; ".join(delivery_errors))
 
@@ -453,6 +514,8 @@ def main() -> int:
         dest="send_telegram_excel",
         default=True,
     )
+    parser.add_argument("--push-sheets", action="store_true", dest="push_sheets")
+    parser.add_argument("--skip-sheets", action="store_true", dest="skip_sheets")
     args = parser.parse_args()
 
     summary = run_report(
@@ -466,6 +529,8 @@ def main() -> int:
         skip_telegram=args.skip_telegram,
         filter_pt=args.filter_pt,
         send_telegram_excel=args.send_telegram_excel,
+        push_sheets=args.push_sheets,
+        skip_sheets=args.skip_sheets,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

@@ -1120,3 +1120,96 @@ def build_telegram_document_caption(
         f"({total} alat: {aktif} aktif, {late} terlambat, {off} tidak kirim)."
     )
     return caption[:TELEGRAM_MAX_CAPTION_LEN]
+
+
+def build_database_snapshot_payload(
+    check_time_wib: datetime,
+    rows: list[StationReportRow],
+    highlights: dict[str, list[StationReportRow]],
+    dashboard_url: str,
+    *,
+    active_max_hours: float = 3.0,
+    base_url: str = "https://datalab.netra360.id",
+    org_id: str = "19",
+    trigger_source: str = "github_actions",
+) -> dict[str, Any]:
+    recovered_by_pt: dict[str, list[StationReportRow]] = {}
+    for row in highlights.get("recovered") or []:
+        recovered_by_pt.setdefault(row.pt, []).append(row)
+
+    groups = _group_rows_by_pt(rows)
+    problems = get_problem_rows(rows)
+    problem_pts = [g["pt"] for g in groups if g["problems"]]
+    problem_stations = [r.subject_code for r in problems]
+
+    summary_message = build_telegram_summary_message(
+        check_time_wib=check_time_wib,
+        rows=rows,
+        highlights=highlights,
+        dashboard_url=dashboard_url,
+        active_max_hours=active_max_hours,
+    )
+
+    pt_messages: list[dict[str, Any]] = []
+    for group in groups:
+        pt_code = group["pt"]
+        msg_text = build_telegram_pt_message(
+            check_time_wib=check_time_wib,
+            pt=pt_code,
+            pt_rows=group["rows"],
+            recovered_for_pt=recovered_by_pt.get(pt_code, []),
+            active_max_hours=active_max_hours,
+            base_url=base_url,
+            org_id=org_id,
+            is_on_demand=False,
+        )
+        pt_messages.append(
+            {
+                "pt": pt_code,
+                "region": group["region_label"],
+                "total": group["total"],
+                "aktif": group["aktif"],
+                "terlambat": group["terlambat"],
+                "tidak_kirim": group["tidak_kirim"],
+                "message_text": msg_text,
+            }
+        )
+
+    stations_payload = [
+        {
+            "station_name": row.station_name,
+            "imei": row.imei,
+            "region": row.region,
+            "pt": row.pt,
+            "estate": row.estate,
+            "block": row.block,
+            "status": row.status,
+            "change_label": row.change_label,
+            "last_timestamp_wib": (
+                row.last_timestamp_wib.isoformat() if row.last_timestamp_wib else ""
+            ),
+            "last_timestamp_str": row.last_timestamp_str,
+            "age_hours": round(row.age_hours, 2) if row.age_hours is not None else "",
+            "duration_text": row.duration_text,
+            "last_value_cm": row.last_value_cm if row.last_value_cm is not None else "",
+            "source_window": row.source_window,
+        }
+        for row in rows
+    ]
+
+    return {
+        "checked_at_wib": check_time_wib.isoformat(),
+        "checked_at_label": format_datetime_id(check_time_wib),
+        "trigger_source": trigger_source,
+        "counts": {
+            "total": len(rows),
+            "aktif": sum(1 for r in rows if r.status == STATUS_ACTIVE),
+            "terlambat": sum(1 for r in rows if r.status == STATUS_LATE),
+            "tidak_kirim": sum(1 for r in rows if r.status == STATUS_OFFLINE),
+        },
+        "problem_pts": problem_pts,
+        "problem_stations": problem_stations,
+        "summary_message": summary_message,
+        "pt_messages": pt_messages,
+        "stations": stations_payload,
+    }

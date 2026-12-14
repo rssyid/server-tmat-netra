@@ -109,3 +109,33 @@ Agar Telegram dapat mengirim klik tombol dan perintah Anda ke Google Apps Script
 2. Pilih **Deploy** > **Manage deployments**, lalu ketuk ikon **Edit** (pensil) pada deployment yang aktif.
 3. Ubah **Version** menjadi **New version**, lalu pilih **Deploy** agar URL `/exec` tetap sama.
 4. Kembali ke **Editor**, jalankan fungsi `setupTelegramWebhook` sekali untuk membersihkan antrean pesan lama, lalu jalankan `checkTelegramWebhookStatus` bila ingin memastikan `pending_update_count` sudah `0`.
+
+---
+
+## Bagian 3: Setup Database Google Sheets (Balas Instan 1 Detik)
+
+Google Sheets menyimpan hasil setiap run GitHub Actions sehingga permintaan per PT di menu Telegram membalas sekitar satu detik tanpa menunggu Netra360.
+
+### Langkah 1: Perbarui Kode dan Versi Web App
+
+1. Pastikan Anda sudah menempel kode terbaru dari `apps-script/trigger_tmat.gs` ke `Code.gs` dan menyimpannya.
+2. Pilih **Deploy** > **Manage deployments** > ikon **Edit** (pensil) > ubah **Version** menjadi **New version** > pilih **Deploy**.
+
+### Langkah 2: Buat Database 4 Tab dan Perbarui Perintah Bot
+
+1. Di **Editor**, pilih fungsi `setupSheetsDatabase`, lalu pilih **Run** dan izinkan akses Google Sheets saat Google meminta persetujuan.
+2. Skrip akan membuat file `Database Pantauan TMAT Netra360` di Google Drive Anda sekaligus menyimpan properti `SPREADSHEET_ID` dan `GAS_INGEST_SECRET`.
+3. Pilih fungsi `setupTelegramWebhook`, lalu pilih **Run** sekali lagi agar menu perintah `/segarkan` aktif di Telegram.
+
+### Langkah 3: Simpan Dua Secret Baru di GitHub
+
+1. Buka **Project Settings** > **Script Properties** di Google Apps Script, lalu salin nilai `WEB_APP_URL` dan `GAS_INGEST_SECRET`.
+2. Buka [pengaturan Secrets Actions di GitHub](https://github.com/rssyid/tmat-monitor/settings/secrets/actions).
+3. Tambahkan secret `GAS_WEB_APP_URL` berisi URL `/exec` dari `WEB_APP_URL`.
+4. Tambahkan secret `GAS_INGEST_SECRET` berisi nilai `GAS_INGEST_SECRET`.
+
+### Langkah 4: Isi Data Pertama dan Uji Menu Instan
+
+1. Buka bot Telegram Anda, kirim `/menu`, lalu ketuk **Segarkan data dari Netra360 (~25 dtk)**.
+2. Setelah laporan selesai masuk, ketuk `/menu` > **Cek kondisi terakhir per PT (Instan) >** > **Riau (2 PT) >** > **THIP**.
+3. Pesan siap teruskan PT THIP akan muncul dalam sekitar satu detik.
