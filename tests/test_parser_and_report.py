@@ -552,31 +552,36 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         summary_msg = build_telegram_summary_message(
             check_dt, rows, highlights, dashboard_url=dashboard_url, active_max_hours=3.0
         )
-        self.assertIn("Pantauan TMAT pagi", summary_msg)
+        self.assertIn("Ringkasan TMAT semua PT", summary_msg)
         self.assertIn("14 Desember 2026 pukul 06.15 WIB", summary_msg)
-        self.assertIn("PT yang perlu dicek (2 PT):", summary_msg)
+        self.assertIn("Perlu dicek (2 PT):", summary_msg)
         self.assertIn("THIP (Riau): 1 tidak kirim, 1 terlambat", summary_msg)
         self.assertIn("PLD (Kalbar): 1 tidak kirim", summary_msg)
-        self.assertIn("Kembali aktif sejak kemarin (1 alat): BAS A07.", summary_msg)
+        self.assertIn("Kembali aktif: BAS A07.", summary_msg)
         self.assertNotIn("\u2014", summary_msg)
 
         pt_msgs = build_telegram_pt_messages(check_dt, rows, highlights)
         self.assertEqual([item["pt"] for item in pt_msgs], ["THIP", "PLD"])
 
         thip_msg = pt_msgs[0]["text"]
-        self.assertIn("Pantauan TMAT pagi - PT THIP (Riau)", thip_msg)
-        self.assertIn("THIP · EBO · Blok 75-11", thip_msg)
-        self.assertIn("THIP · TAY · Blok 28", thip_msg)
+        self.assertIn("Pantauan TMAT PT THIP", thip_msg)
+        self.assertIn("EBO Blok 75-11", thip_msg)
+        self.assertIn("TAY Blok 28", thip_msg)
+        self.assertIn("Tidak kirim", thip_msg)
+        self.assertIn("Terlambat", thip_msg)
+        self.assertIn("Data terakhir:", thip_msg)
         self.assertIn("-36,6 cm", thip_msg)
-        self.assertIn("var-station=1003", thip_msg)
-        self.assertIn("Ringkasan PT THIP (2 alat): 0 aktif, 1 terlambat, 1 tidak kirim.", thip_msg)
+        self.assertIn("Total PT THIP: 0 dari 2 alat aktif.", thip_msg)
+        self.assertNotIn("var-station=", thip_msg)
         self.assertNotIn("PLD", thip_msg)
         self.assertNotIn("BAS", thip_msg)
         self.assertNotIn("\u2014", thip_msg)
 
         pld_msg = pt_msgs[1]["text"]
-        self.assertIn("Pantauan TMAT pagi - PT PLD (Kalbar)", pld_msg)
-        self.assertIn("belum ada data", pld_msg)
+        self.assertIn("Pantauan TMAT PT PLD", pld_msg)
+        self.assertIn("PLDK Blok D28", pld_msg)
+        self.assertIn("Belum pernah kirim data", pld_msg)
+        self.assertIn("Data terakhir: belum ada", pld_msg)
         self.assertNotIn("THIP", pld_msg)
         self.assertNotIn("\u2014", pld_msg)
 
@@ -585,7 +590,7 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         healthy_summary = build_telegram_summary_message(
             check_dt, healthy_rows, {"recovered": []}, dashboard_url=dashboard_url
         )
-        self.assertIn("Semua 1 alat mengirim data.", healthy_summary)
+        self.assertIn("Semua 1 alat aktif mengirim data.", healthy_summary)
         self.assertNotIn("\u2014", healthy_summary)
 
     def test_telegram_filter_pt_safe_and_unknown(self) -> None:
@@ -599,9 +604,10 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         )
         self.assertEqual(len(bas_msgs), 1)
         self.assertEqual(bas_msgs[0]["pt"], "BAS")
-        self.assertIn("Pantauan TMAT pagi - PT BAS (Kalbar)", bas_msgs[0]["text"])
-        self.assertIn("Semua 1 alat mengirim data.", bas_msgs[0]["text"])
+        self.assertIn("Pantauan TMAT PT BAS", bas_msgs[0]["text"])
+        self.assertIn("Semua 1 alat aktif mengirim data.", bas_msgs[0]["text"])
         self.assertIn("saat ini", bas_msgs[0]["text"])
+        self.assertNotIn("var-station=", bas_msgs[0]["text"])
         self.assertNotIn("\u2014", bas_msgs[0]["text"])
 
         unknown_msg = build_telegram_unknown_pt_message(
@@ -627,13 +633,13 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
                 last_value_cm=-30.0 - i,
                 source_window="7d",
             )
-            for i in range(1, 36)
+            for i in range(1, 46)
         ]
         rows = build_report_rows(check_dt, many_readings)
         msg = build_telegram_pt_message(check_dt, "THIP", rows, [])
         self.assertLessEqual(len(msg), TELEGRAM_MAX_MESSAGE_LEN)
         self.assertIn("alat lainnya. Lihat rincian lengkap pada file Excel terlampir.", msg)
-        self.assertIn("Ringkasan PT THIP (35 alat):", msg)
+        self.assertIn("Total PT THIP: 0 dari 45 alat aktif.", msg)
         self.assertNotIn("\u2014", msg)
 
         caption = build_telegram_document_caption(check_dt, rows)
@@ -853,7 +859,8 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         pts = {item["pt"]: item for item in payload["pt_messages"]}
         # Includes both problem PTs (THIP, PLD) and healthy PT (BAS)
         self.assertEqual(set(pts.keys()), {"THIP", "PLD", "BAS"})
-        self.assertIn("Semua 1 alat mengirim data.", pts["BAS"]["message_text"])
+        self.assertIn("Semua 1 alat aktif mengirim data.", pts["BAS"]["message_text"])
+        self.assertNotIn("var-station=", pts["BAS"]["message_text"])
         serialized = json.dumps(payload, ensure_ascii=False)
         self.assertNotIn("\u2014", serialized)
 

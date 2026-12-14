@@ -11,6 +11,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from src.parser import (
+    BULAN_ID,
     STATUS_ACTIVE,
     STATUS_LATE,
     STATUS_OFFLINE,
@@ -758,41 +759,42 @@ def _plain_change_tag(change_label: str) -> str:
     return ""
 
 
+def _pt_local_block_label(row: StationReportRow) -> str:
+    if row.estate == row.pt:
+        return f"Blok {row.block}"
+    return f"{row.estate} Blok {row.block}"
+
+
+def _format_short_datetime_id(dt: datetime, reference_dt: datetime) -> str:
+    if dt.year == reference_dt.year:
+        return f"{dt.day} {BULAN_ID[dt.month]} pukul {dt.hour:02d}.{dt.minute:02d} WIB"
+    return f"{dt.day} {BULAN_ID[dt.month]} {dt.year} pukul {dt.hour:02d}.{dt.minute:02d} WIB"
+
+
 def _format_telegram_problem_item(
     index: int,
     row: StationReportRow,
-    base_url: str,
-    org_id: str,
+    check_time_wib: datetime,
 ) -> str:
     tag = _plain_change_tag(row.change_label)
     tag_suffix = f" ({tag})" if tag else ""
+    block_label = _pt_local_block_label(row)
 
     if row.last_timestamp_wib is None:
-        dur_label = "Lama berhenti"
-        dur_val = "belum ada data"
-        last_time_val = "belum ada data"
-        extra_win = ""
+        status_line = f"Belum pernah kirim data{tag_suffix}"
+        detail_line = "Data terakhir: belum ada"
     else:
-        dur_label = "Lama berhenti" if row.status == STATUS_OFFLINE else "Lama terlambat"
-        dur_val = row.duration_text
-        last_time_val = row.last_timestamp_str
-        extra_win = " (>7 hari)" if row.source_window == "all_time" else ""
+        prefix = "Tidak kirim" if row.status == STATUS_OFFLINE else "Terlambat"
+        status_line = f"{prefix} {row.duration_text}{tag_suffix}"
+        last_str = _format_short_datetime_id(row.last_timestamp_wib, check_time_wib)
+        tmat_part = (
+            f", TMAT {format_decimal_id(row.last_value_cm)} cm"
+            if row.last_value_cm is not None
+            else ""
+        )
+        detail_line = f"Data terakhir: {last_str}{tmat_part}"
 
-    tmat_text = (
-        f"{format_decimal_id(row.last_value_cm)} cm"
-        if row.last_value_cm is not None
-        else "tidak ada"
-    )
-    single_url = build_single_view_url(base_url, org_id, row.imei)
-
-    return (
-        f"{index}. {row.location_label}\n"
-        f"   Status: {row.status}{tag_suffix}\n"
-        f"   {dur_label}: {dur_val}\n"
-        f"   Terakhir kirim: {last_time_val}{extra_win}\n"
-        f"   TMAT terakhir: {tmat_text}\n"
-        f"   Cek alat: {single_url}"
-    )
+    return f"{index}. {block_label}\n   {status_line}\n   {detail_line}"
 
 
 def _group_rows_by_pt(rows: list[StationReportRow]) -> list[dict[str, Any]]:
@@ -848,14 +850,13 @@ def build_telegram_summary_message(
     offline_cnt = sum(1 for r in rows if r.status == STATUS_OFFLINE)
 
     checked_str = format_datetime_id(check_time_wib)
-    period = time_of_day_period_id(check_time_wib)
-    header = f"Pantauan TMAT {period}\n{checked_str}"
+    header = f"Ringkasan TMAT semua PT\n{checked_str}"
 
     recovered = highlights.get("recovered") or []
     recovered_line = ""
     if recovered:
         rec_names = ", ".join(r.subject_code for r in recovered)
-        recovered_line = f"Kembali aktif sejak kemarin ({len(recovered)} alat): {rec_names}."
+        recovered_line = f"Kembali aktif: {rec_names}."
 
     pt_groups = _group_rows_by_pt(rows)
     problem_pts = [g for g in pt_groups if g["problems"]]
@@ -863,18 +864,14 @@ def build_telegram_summary_message(
     if not problem_pts:
         parts = [
             header,
-            (
-                f"Semua {total_cnt} alat mengirim data.\n"
-                f"Seluruh sensor mengirim data dalam {active_max_hours:g} jam terakhir. "
-                "Tidak ada PT yang perlu dicek hari ini."
-            ),
+            f"Semua {total_cnt} alat aktif mengirim data. Tidak ada PT yang perlu dicek hari ini.",
         ]
         if recovered_line:
             parts.append(recovered_line)
-        parts.append(f"Dashboard Netra360: {dashboard_url}")
+        parts.append(f"Netra360: {dashboard_url}")
         return "\n\n".join(parts)[:TELEGRAM_MAX_MESSAGE_LEN]
 
-    pt_lines: list[str] = [f"PT yang perlu dicek ({len(problem_pts)} PT):"]
+    pt_lines: list[str] = [f"Perlu dicek ({len(problem_pts)} PT):"]
     for idx, g in enumerate(problem_pts, start=1):
         detail_parts = []
         if g["tidak_kirim"]:
@@ -883,19 +880,15 @@ def build_telegram_summary_message(
             detail_parts.append(f"{g['terlambat']} terlambat")
         pt_lines.append(f"{idx}. {g['pt']} ({g['region_label']}): {', '.join(detail_parts)}")
 
-    summary_line = (
-        f"Dari {total_cnt} alat terpantau: {aktif_cnt} aktif, "
-        f"{late_cnt} terlambat, dan {offline_cnt} tidak kirim."
-    )
-    footer = (
-        "Pesan siap teruskan per PT dikirim terpisah di bawah.\n"
-        f"Dashboard Netra360: {dashboard_url}"
-    )
-
-    parts = [header, summary_line, "\n".join(pt_lines)]
+    summary_line = f"{aktif_cnt} dari {total_cnt} alat aktif."
+    footer_lines = []
     if recovered_line:
-        parts.append(recovered_line)
-    parts.append(footer)
+        footer_lines.append(recovered_line)
+    footer_lines.append("Pesan siap kirim per PT ada di bawah.")
+    footer_lines.append(f"Netra360: {dashboard_url}")
+    footer = "\n".join(footer_lines)
+
+    parts = [header, summary_line, "\n".join(pt_lines), footer]
 
     full_text = "\n\n".join(parts)
     if len(full_text) <= TELEGRAM_MAX_MESSAGE_LEN:
@@ -904,19 +897,13 @@ def build_telegram_summary_message(
     # Trim PT lines only if unusually long while keeping footer intact.
     kept_lines = [pt_lines[0]]
     for line in pt_lines[1:]:
-        candidate_parts = [header, summary_line, "\n".join(kept_lines + [line, "..."])]
-        if recovered_line:
-            candidate_parts.append(recovered_line)
-        candidate_parts.append(footer)
+        candidate_parts = [header, summary_line, "\n".join(kept_lines + [line, "..."]), footer]
         if len("\n\n".join(candidate_parts)) > TELEGRAM_MAX_MESSAGE_LEN:
             kept_lines.append("... lihat daftar PT lengkap pada lampiran Excel.")
             break
         kept_lines.append(line)
 
-    trimmed_parts = [header, summary_line, "\n".join(kept_lines)]
-    if recovered_line:
-        trimmed_parts.append(recovered_line)
-    trimmed_parts.append(footer)
+    trimmed_parts = [header, summary_line, "\n".join(kept_lines), footer]
     return "\n\n".join(trimmed_parts)[:TELEGRAM_MAX_MESSAGE_LEN]
 
 
@@ -932,50 +919,51 @@ def build_telegram_pt_message(
     is_on_demand: bool = False,
 ) -> str:
     checked_str = format_datetime_id(check_time_wib)
-    period = time_of_day_period_id(check_time_wib)
-    regions: list[str] = []
-    for row in pt_rows:
-        if row.region and row.region not in regions:
-            regions.append(row.region)
-    region_label = ", ".join(regions) or "-"
-
     total_pt = len(pt_rows)
     aktif_pt = sum(1 for r in pt_rows if r.status == STATUS_ACTIVE)
     late_pt = sum(1 for r in pt_rows if r.status == STATUS_LATE)
     off_pt = sum(1 for r in pt_rows if r.status == STATUS_OFFLINE)
     problems = get_problem_rows(pt_rows)
 
-    header = f"Pantauan TMAT {period} - PT {pt} ({region_label})\n{checked_str}"
-    summary_line = (
-        f"Ringkasan PT {pt} ({total_pt} alat): "
-        f"{aktif_pt} aktif, {late_pt} terlambat, {off_pt} tidak kirim."
-    )
+    header = f"Pantauan TMAT PT {pt}\n{checked_str}"
 
     recovered_line = ""
     if recovered_for_pt:
-        rec_names = ", ".join(r.subject_code for r in recovered_for_pt)
-        recovered_line = f"Kembali aktif sejak kemarin ({len(recovered_for_pt)} alat): {rec_names}."
-
-    footer_parts = [p for p in (recovered_line, summary_line) if p]
-    footer = "\n\n".join(footer_parts)
+        rec_names = ", ".join(_pt_local_block_label(r) for r in recovered_for_pt)
+        recovered_line = f"Kembali aktif: {rec_names}."
 
     if not problems:
         waktu_teks = "saat ini" if is_on_demand else "hari ini"
-        ok_body = (
-            f"Semua {total_pt} alat mengirim data.\n"
-            f"Seluruh sensor PT {pt} mengirim data dalam {active_max_hours:g} jam terakhir. "
-            f"Tidak ada blok yang perlu dicek {waktu_teks}."
-        )
-        return "\n\n".join([header, ok_body, footer])[:TELEGRAM_MAX_MESSAGE_LEN]
+        parts = [
+            header,
+            f"Semua {total_pt} alat aktif mengirim data. Tidak ada blok yang perlu dicek {waktu_teks}.",
+        ]
+        if recovered_line:
+            parts.append(recovered_line)
+        return "\n\n".join(parts)[:TELEGRAM_MAX_MESSAGE_LEN]
 
-    heading_text, intro_text = _render_problem_headline(off_pt, late_pt)
-    if not heading_text.endswith("."):
-        heading_text += "."
-    intro_prompt = intro_text[:-1] + ":" if intro_text.endswith(".") else intro_text + ":"
-    intro_block = f"{heading_text}\n{intro_prompt}"
+    if off_pt > 0 and late_pt == 0:
+        intro_block = (
+            f"{off_pt} alat tidak kirim. Mohon cek baterai, panel surya, atau sinyal di blok berikut:"
+        )
+    elif late_pt > 0 and off_pt == 0:
+        intro_block = (
+            f"{late_pt} alat terlambat kirim. Mohon pantau atau cek sinyal di blok berikut:"
+        )
+    else:
+        intro_block = (
+            f"{len(problems)} alat perlu dicek ({off_pt} tidak kirim, {late_pt} terlambat). "
+            "Mohon cek baterai, panel surya, atau sinyal di blok berikut:"
+        )
+
+    footer_lines = []
+    if recovered_line:
+        footer_lines.append(recovered_line)
+    footer_lines.append(f"Total PT {pt}: {aktif_pt} dari {total_pt} alat aktif.")
+    footer = "\n".join(footer_lines)
 
     items = [
-        _format_telegram_problem_item(idx, row, base_url=base_url, org_id=org_id)
+        _format_telegram_problem_item(idx, row, check_time_wib=check_time_wib)
         for idx, row in enumerate(problems, start=1)
     ]
 
