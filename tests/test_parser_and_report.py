@@ -40,6 +40,7 @@ from src.report_builder import (
     build_report_subject,
     build_telegram_document_caption,
     build_telegram_error_message,
+    build_telegram_progress_text,
     build_telegram_pt_message,
     build_telegram_pt_messages,
     build_telegram_summary_message,
@@ -51,7 +52,12 @@ from src.report_builder import (
 from src.sheets_client import push_snapshot_to_sheets
 from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
-from src.telegram_sender import send_telegram_document, send_telegram_messages
+from src.telegram_sender import (
+    edit_telegram_message,
+    send_telegram_chat_action,
+    send_telegram_document,
+    send_telegram_messages,
+)
 import tmat_report
 
 ALL_57_STATIONS: list[tuple[str, str, tuple[str, str, str]]] = [
@@ -566,6 +572,9 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         summary_html = format_telegram_summary_html(summary_msg)
         self.assertIn("<b>Ringkasan TMAT semua PT</b>", summary_html)
 
+        thip_ebo = next(r for r in rows if r.station_name == "THIP EBO - 75-11")
+        thip_ebo.change_label = "Masih tidak kirim"
+
         pt_msgs = build_telegram_pt_messages(check_dt, rows, highlights)
         self.assertEqual([item["pt"] for item in pt_msgs], ["THIP", "PLD"])
 
@@ -573,11 +582,9 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         self.assertIn("*Pantauan TMAT PT THIP*", thip_msg)
         self.assertIn("*2 alat perlu dicek (1 tidak kirim, 1 terlambat).*", thip_msg)
         self.assertIn("*EBO Blok 75-11*", thip_msg)
+        self.assertIn("(_sejak kemarin_)", thip_msg)
         self.assertIn("*TAY Blok 28*", thip_msg)
-        self.assertIn("Tidak kirim", thip_msg)
-        self.assertIn("Terlambat", thip_msg)
-        self.assertIn("Data terakhir:", thip_msg)
-        self.assertIn("-36,6 cm", thip_msg)
+        self.assertIn("Data terakhir: 4/12/26 06.15 WIB (TMAT -36,6 cm)", thip_msg)
         self.assertIn("Total PT THIP: 0 dari 2 alat aktif.", thip_msg)
         self.assertNotIn("var-station=", thip_msg)
         self.assertNotIn("PLD", thip_msg)
@@ -1057,6 +1064,148 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertFalse(saved["sheets_synced"])
             self.assertNotIn("sec-secret-val", saved["sheets_error"])
             self.assertIn("***", saved["sheets_error"])
+
+    def test_telegram_progress_bar_edit_and_chat_action(self) -> None:
+        t20 = build_telegram_progress_text(20, "Tahap 1 dari 5: Menjalankan server GitHub Actions...")
+        self.assertIn("[██░░░░░░░░] 20%", t20)
+        self.assertNotIn("\u2014", t20)
+
+        t65 = build_telegram_progress_text(65, "Tahap 3 dari 5: Menyusun laporan...")
+        self.assertIn("[██████░░░░] 65%", t65)
+
+        t100 = build_telegram_progress_text(
+            100,
+            "Data terbaru sudah tersimpan.",
+            title="Pembaruan data TMAT selesai",
+        )
+        self.assertIn("Pembaruan data TMAT selesai", t100)
+        self.assertIn("[██████████] 100%", t100)
+
+        t_fail = build_telegram_progress_text(
+            40,
+            "Server gagal.",
+            title="Pembaruan data TMAT belum berhasil",
+            status_line="Berhenti di tahap 2 dari 5",
+        )
+        self.assertIn("[████░░░░░░] Berhenti di tahap 2 dari 5", t_fail)
+
+        class FakeResp:
+            def __init__(self, status_code: int, body: dict):
+                self.status_code = status_code
+                self._body = body
+                self.text = json.dumps(body)
+                self.headers = {"content-type": "application/json"}
+
+            def json(self):
+                return self._body
+
+        with patch("src.telegram_sender.requests.post", return_value=FakeResp(200, {"ok": True})):
+            self.assertTrue(
+                edit_telegram_message("tok-prog", "999", 42, "Tes progres")
+            )
+            self.assertTrue(send_telegram_chat_action("tok-prog", "999", "typing"))
+
+        with patch(
+            "src.telegram_sender.requests.post",
+            side_effect=ConnectionError("Network down tok-prog"),
+        ):
+            self.assertFalse(
+                edit_telegram_message("tok-prog", "999", 42, "Tes progres")
+            )
+            self.assertFalse(send_telegram_chat_action("tok-prog", "999", "typing"))
+
+        # Success flow with progress_target calls 40%, 65%, 85%, and 100%
+        check_dt = datetime(2026, 12, 14, 14, 50, tzinfo=WIB)
+        edit_calls: list[dict] = []
+
+        def fake_edit(bot_token, chat_id, message_id, text, **kwargs):
+            edit_calls.append({"chat_id": chat_id, "message_id": message_id, "text": text, "kwargs": kwargs})
+            return True
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {
+                        "TELEGRAM_BOT_TOKEN": "tok-prog",
+                        "TELEGRAM_CHAT_ID": "99999",
+                        "GAS_WEB_APP_URL": "https://script.google.com/macros/s/abc/exec",
+                        "GAS_INGEST_SECRET": "sec-123",
+                    },
+                    clear=False,
+                ),
+                patch("tmat_report.edit_telegram_message", side_effect=fake_edit),
+                patch("tmat_report.send_telegram_chat_action", return_value=True) as mock_typing,
+                patch("tmat_report.send_telegram_messages", return_value=3),
+                patch("tmat_report.send_telegram_document", return_value=1),
+                patch("tmat_report.push_snapshot_to_sheets", return_value={"ok": True}),
+            ):
+                tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    skip_email=True,
+                    send_telegram=True,
+                    push_sheets=True,
+                    progress_target="99999:42",
+                )
+
+        self.assertEqual(len(edit_calls), 4)
+        self.assertIn("40%", edit_calls[0]["text"])
+        self.assertIn("65%", edit_calls[1]["text"])
+        self.assertIn("85%", edit_calls[2]["text"])
+        self.assertIn("100%", edit_calls[3]["text"])
+        self.assertIsNotNone(edit_calls[3]["kwargs"]["reply_markup"])
+        self.assertEqual(mock_typing.call_count, 3)
+
+        # Retry/failure flow reports retry notice and final stop state
+        edit_calls.clear()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            client_obj = NetraClient(
+                "https://datalab.netra360.id",
+                "19",
+                "tmat-kpn-multi",
+                "u",
+                "p",
+                max_retries=2,
+                retry_backoff=(0,),
+            )
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch("tmat_report.NetraClient", return_value=client_obj),
+                patch.object(
+                    client_obj,
+                    "_create_authenticated_session",
+                    side_effect=RuntimeError("Netra timeout"),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "tok-prog", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch("tmat_report.edit_telegram_message", side_effect=fake_edit),
+                patch("tmat_report.send_telegram_chat_action", return_value=True),
+                patch("tmat_report.send_telegram_messages", return_value=1),
+            ):
+                summary = tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    skip_email=True,
+                    send_telegram=True,
+                    progress_target="99999:42",
+                )
+        self.assertEqual(summary["status"], "error")
+        self.assertEqual(len(edit_calls), 3)
+        self.assertIn("Mencoba ulang percobaan 2 dari 2", edit_calls[1]["text"])
+        self.assertIn("Berhenti di tahap 2 dari 5", edit_calls[2]["text"])
+        self.assertIsNotNone(edit_calls[2]["kwargs"]["reply_markup"])
 
 
 if __name__ == "__main__":

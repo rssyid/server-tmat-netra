@@ -137,6 +137,7 @@ function triggerDailyTmatReport() {
       skip_telegram: false,
       filter_pt: '',
       send_telegram_excel: true,
+      progress_target: '',
     });
   } catch (err) {
     const recipient = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
@@ -169,6 +170,7 @@ function testTriggerConnection() {
     skip_telegram: true,
     filter_pt: '',
     send_telegram_excel: false,
+    progress_target: '',
   });
   Logger.log('Uji koneksi selesai. Cek tab Actions di GitHub untuk memastikan run baru muncul.');
 }
@@ -572,6 +574,22 @@ function _answerCallbackQuery(callbackQueryId, text) {
   return _callTelegramApi('answerCallbackQuery', payload);
 }
 
+function _sendTelegramChatAction(chatId, action) {
+  return _callTelegramApi('sendChatAction', {
+    chat_id: chatId,
+    action: action || 'typing',
+  });
+}
+
+function _buildProgressStep1Text(detail) {
+  return (
+    'Memperbarui data TMAT Netra360\n' +
+    '[██░░░░░░░░] 20%\n' +
+    'Tahap 1 dari 5: ' +
+    detail
+  );
+}
+
 function _chunkButtons(items, columns, prefix) {
   const rows = [];
   for (let i = 0; i < items.length; i += columns) {
@@ -757,6 +775,10 @@ function _dispatchOnDemand(chatId, options) {
   const filterPt = options.filterPt || '';
   const skipEmail = Boolean(options.skipEmail);
   const sendExcel = options.sendExcel !== false;
+  const progressMessageId = options.progressMessageId || '';
+  const progressTarget = progressMessageId
+    ? String(chatId) + ':' + String(progressMessageId)
+    : '';
 
   try {
     _dispatchWorkflow({
@@ -766,16 +788,20 @@ function _dispatchOnDemand(chatId, options) {
       skip_telegram: false,
       filter_pt: filterPt,
       send_telegram_excel: sendExcel,
+      progress_target: progressTarget,
     });
   } catch (err) {
-    _sendTelegramMessage(
-      chatId,
-      'Permintaan belum berhasil diteruskan ke GitHub Actions.\n' +
-        'Silakan tunggu sebentar lalu coba ulang dari /menu.\n\n' +
-        'Catatan teknis: ' +
-        err.message,
-      _buildBackToMenuMarkup()
-    );
+    const failText =
+      'Pembaruan data TMAT belum berhasil\n' +
+      '[██░░░░░░░░] Berhenti di tahap 1 dari 5\n' +
+      'Permintaan belum berhasil diteruskan ke GitHub Actions. Tunggu sebentar lalu coba ulang dari /menu.\n\n' +
+      'Catatan teknis: ' +
+      err.message;
+    if (progressMessageId) {
+      _editTelegramMessage(chatId, progressMessageId, failText, _buildBackToMenuMarkup());
+    } else {
+      _sendTelegramMessage(chatId, failText, _buildBackToMenuMarkup());
+    }
   }
 }
 
@@ -853,26 +879,36 @@ function _handleCallbackQuery(callbackQuery) {
   }
 
   if (data === 'run:all') {
-    _answerCallbackQuery(callbackId, 'Menyegarkan data dari Netra360...');
+    _answerCallbackQuery(callbackId, 'Memulai pembaruan data...');
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang mengambil data terbaru semua PT dari Netra360, memperbarui database Google Sheets, dan mengirim laporan beserta file Excel sekitar 25 detik lagi.',
-      _buildBackToMenuMarkup()
+      _buildProgressStep1Text('Menjalankan server GitHub Actions...')
     );
-    _dispatchOnDemand(chatId, { filterPt: '', skipEmail: true, sendExcel: true });
+    _sendTelegramChatAction(chatId, 'typing');
+    _dispatchOnDemand(chatId, {
+      filterPt: '',
+      skipEmail: true,
+      sendExcel: true,
+      progressMessageId: messageId,
+    });
     return;
   }
 
   if (data === 'run:all_email') {
-    _answerCallbackQuery(callbackId, 'Memicu kirim ke Email dan Telegram...');
+    _answerCallbackQuery(callbackId, 'Memulai kirim ke Email dan Telegram...');
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk memperbarui database dan mengirim ke Email serta Telegram sekitar 25 detik lagi.',
-      _buildBackToMenuMarkup()
+      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk Email dan Telegram...')
     );
-    _dispatchOnDemand(chatId, { filterPt: '', skipEmail: false, sendExcel: true });
+    _sendTelegramChatAction(chatId, 'typing');
+    _dispatchOnDemand(chatId, {
+      filterPt: '',
+      skipEmail: false,
+      sendExcel: true,
+      progressMessageId: messageId,
+    });
     return;
   }
 
@@ -889,12 +925,15 @@ function _handleCallbackQuery(callbackQuery) {
     _editTelegramMessage(
       chatId,
       messageId,
-      'Permintaan diterima. Sistem sedang menarik kondisi terbaru PT ' +
-        cleanPt +
-        ' dari Netra360. Pesan siap teruskan akan masuk sekitar 25 detik lagi.',
-      _buildBackToMenuMarkup()
+      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk PT ' + cleanPt + '...')
     );
-    _dispatchOnDemand(chatId, { filterPt: cleanPt, skipEmail: true, sendExcel: false });
+    _sendTelegramChatAction(chatId, 'typing');
+    _dispatchOnDemand(chatId, {
+      filterPt: cleanPt,
+      skipEmail: true,
+      sendExcel: false,
+      progressMessageId: messageId,
+    });
     return;
   }
 
@@ -972,33 +1011,49 @@ function _handleTextMessage(message) {
         );
         return;
       }
-      _sendTelegramMessage(
+      const sentPt = _sendTelegramMessage(
         chatId,
-        'Permintaan diterima. Sistem sedang menarik data live PT ' +
-          cleanPt +
-          ' dari Netra360 dan memperbarui database. Pesan akan masuk sekitar 25 detik lagi.',
-        _buildBackToMenuMarkup()
+        _buildProgressStep1Text('Menjalankan server GitHub Actions untuk PT ' + cleanPt + '...')
       );
-      _dispatchOnDemand(chatId, { filterPt: cleanPt, skipEmail: true, sendExcel: false });
+      _sendTelegramChatAction(chatId, 'typing');
+      const ptMsgId = sentPt && sentPt.result && sentPt.result.message_id;
+      _dispatchOnDemand(chatId, {
+        filterPt: cleanPt,
+        skipEmail: true,
+        sendExcel: false,
+        progressMessageId: ptMsgId,
+      });
       return;
     }
 
-    _sendTelegramMessage(
+    const sentAll = _sendTelegramMessage(
       chatId,
-      'Permintaan diterima. Sistem sedang mengambil data terbaru dari Netra360, memperbarui database Google Sheets, dan mengirim laporan ke Telegram sekitar 25 detik lagi.',
-      _buildBackToMenuMarkup()
+      _buildProgressStep1Text('Menjalankan server GitHub Actions...')
     );
-    _dispatchOnDemand(chatId, { filterPt: '', skipEmail: true, sendExcel: true });
+    _sendTelegramChatAction(chatId, 'typing');
+    const allMsgId = sentAll && sentAll.result && sentAll.result.message_id;
+    _dispatchOnDemand(chatId, {
+      filterPt: '',
+      skipEmail: true,
+      sendExcel: true,
+      progressMessageId: allMsgId,
+    });
     return;
   }
 
   if (cmd === '/kirim_semua') {
-    _sendTelegramMessage(
+    const sentEmail = _sendTelegramMessage(
       chatId,
-      'Permintaan diterima. Sistem sedang mengambil data semua PT untuk memperbarui database serta mengirim ke Email dan Telegram sekitar 25 detik lagi.',
-      _buildBackToMenuMarkup()
+      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk Email dan Telegram...')
     );
-    _dispatchOnDemand(chatId, { filterPt: '', skipEmail: false, sendExcel: true });
+    _sendTelegramChatAction(chatId, 'typing');
+    const emailMsgId = sentEmail && sentEmail.result && sentEmail.result.message_id;
+    _dispatchOnDemand(chatId, {
+      filterPt: '',
+      skipEmail: false,
+      sendExcel: true,
+      progressMessageId: emailMsgId,
+    });
     return;
   }
 

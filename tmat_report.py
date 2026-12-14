@@ -15,7 +15,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.netra_client import WIB, NetraClient
-from src.parser import STATUS_ACTIVE, STATUS_LATE, STATUS_OFFLINE, build_report_rows
+from src.parser import (
+    STATUS_ACTIVE,
+    STATUS_LATE,
+    STATUS_OFFLINE,
+    build_report_rows,
+    format_datetime_id,
+)
 from src.report_builder import (
     build_database_snapshot_payload,
     build_email_html,
@@ -25,6 +31,7 @@ from src.report_builder import (
     build_report_subject,
     build_telegram_document_caption,
     build_telegram_error_message,
+    build_telegram_progress_text,
     build_telegram_pt_messages,
     build_telegram_summary_message,
     build_telegram_unknown_pt_message,
@@ -39,9 +46,68 @@ from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
 from src.telegram_sender import (
     _sanitize_token,
+    edit_telegram_message,
+    send_telegram_chat_action,
     send_telegram_document,
     send_telegram_messages,
 )
+
+BACK_TO_MENU_MARKUP = {
+    "inline_keyboard": [[{"text": "< Buka menu utama", "callback_data": "menu:home"}]]
+}
+
+
+class _ProgressReporter:
+    """Kirim pembaruan progress bar ke satu pesan Telegram secara best-effort."""
+
+    def __init__(self, bot_token: str, progress_target: str | None) -> None:
+        self.bot_token = bot_token.strip()
+        self.chat_id = ""
+        self.message_id = 0
+        self.enabled = False
+
+        raw = (progress_target or "").strip()
+        if not self.bot_token or ":" not in raw:
+            return
+        chat_part, msg_part = raw.rsplit(":", 1)
+        chat_clean = chat_part.strip()
+        msg_clean = msg_part.strip()
+        if chat_clean and msg_clean.isdigit() and int(msg_clean) > 0:
+            self.chat_id = chat_clean
+            self.message_id = int(msg_clean)
+            self.enabled = True
+
+    def update(
+        self,
+        percent: int,
+        detail: str,
+        *,
+        title: str = "Memperbarui data TMAT Netra360",
+        status_line: str | None = None,
+        show_typing: bool = True,
+        reply_markup: dict | None = None,
+    ) -> None:
+        if not self.enabled:
+            return
+        text = build_telegram_progress_text(
+            percent,
+            detail,
+            title=title,
+            status_line=status_line,
+        )
+        edit_telegram_message(
+            bot_token=self.bot_token,
+            chat_id=self.chat_id,
+            message_id=self.message_id,
+            text=text,
+            reply_markup=reply_markup,
+        )
+        if show_typing:
+            send_telegram_chat_action(
+                bot_token=self.bot_token,
+                chat_id=self.chat_id,
+                action="typing",
+            )
 
 
 def _parse_csv_list(raw: str) -> list[str]:
@@ -81,6 +147,7 @@ def run_report(
     send_telegram_excel: bool = True,
     push_sheets: bool = False,
     skip_sheets: bool = False,
+    progress_target: str | None = None,
 ) -> dict:
     load_dotenv(env_path or (PROJECT_ROOT / ".env"), override=False)
 
@@ -99,6 +166,7 @@ def run_report(
             send_telegram_excel=send_telegram_excel,
             push_sheets=push_sheets,
             skip_sheets=skip_sheets,
+            progress_target=progress_target,
         )
     finally:
         logging.getLogger().removeHandler(log_handler)
@@ -118,6 +186,7 @@ def _run_report_impl(
     send_telegram_excel: bool = True,
     push_sheets: bool = False,
     skip_sheets: bool = False,
+    progress_target: str | None = None,
 ) -> dict:
     logger = logging.getLogger("tmat_report")
 
@@ -165,6 +234,7 @@ def _run_report_impl(
     tg_records: list[dict[str, str | None]] = []
     tg_should_attach_excel = False
     telegram_doc_caption = ""
+    progress = _ProgressReporter(os.getenv("TELEGRAM_BOT_TOKEN", ""), progress_target)
 
     client = NetraClient(
         base_url=base_url,
@@ -178,7 +248,21 @@ def _run_report_impl(
     )
 
     try:
-        checked_dt, readings = client.fetch_all_stations(check_time_wib=check_time_wib)
+        progress.update(
+            40,
+            "Tahap 2 dari 5: Masuk ke Netra360 dan mengambil data 57 sensor...",
+        )
+        checked_dt, readings = client.fetch_all_stations(
+            check_time_wib=check_time_wib,
+            on_retry=lambda next_attempt, total_attempts, delay_sec: progress.update(
+                40,
+                f"Tahap 2 dari 5: Server Netra360 belum merespons. Mencoba ulang percobaan {next_attempt} dari {total_attempts} dalam {delay_sec} detik...",
+            ),
+        )
+        progress.update(
+            65,
+            f"Tahap 3 dari 5: Data {len(readings)} sensor diterima. Menyusun laporan dan file Excel...",
+        )
         rows = build_report_rows(
             checked_dt,
             readings,
@@ -375,6 +459,12 @@ def _run_report_impl(
             "error_message": str(exc),
         }
 
+    if summary["status"] == "ok":
+        progress.update(
+            85,
+            "Tahap 4 dari 5: Menyimpan data ke Google Sheets dan mengirim laporan...",
+        )
+
     if email_mode == "smtp" and not skip_email:
         try:
             if not report_to:
@@ -516,6 +606,44 @@ def _run_report_impl(
         delivery_errors.append(f"Telegram: {summary['telegram_error']}")
     if summary["sheets_error"]:
         delivery_errors.append(f"Google Sheets: {summary['sheets_error']}")
+
+    if summary["status"] == "ok" and not delivery_errors:
+        if summary["sheets_synced"]:
+            done_detail = (
+                f"Data terbaru ({format_datetime_id(checked_for_state)}) "
+                "sudah tersimpan di Google Sheets."
+            )
+        else:
+            done_detail = (
+                f"Data terbaru ({format_datetime_id(checked_for_state)}) "
+                "sudah selesai dikirim."
+            )
+        progress.update(
+            100,
+            done_detail,
+            title="Pembaruan data TMAT selesai",
+            show_typing=False,
+            reply_markup=BACK_TO_MENU_MARKUP,
+        )
+    elif summary["status"] == "error":
+        progress.update(
+            40,
+            f"Server Netra360 belum merespons setelah {max_retries} percobaan. Lihat rincian pada pesan di bawah.",
+            title="Pembaruan data TMAT belum berhasil",
+            status_line="Berhenti di tahap 2 dari 5",
+            show_typing=False,
+            reply_markup=BACK_TO_MENU_MARKUP,
+        )
+    else:
+        progress.update(
+            85,
+            "Sebagian pengiriman mengalami kendala. Silakan cek log GitHub Actions.",
+            title="Pembaruan data TMAT selesai dengan catatan",
+            status_line="Kendala di tahap 4 dari 5",
+            show_typing=False,
+            reply_markup=BACK_TO_MENU_MARKUP,
+        )
+
     if delivery_errors:
         raise RuntimeError("Pengiriman laporan gagal: " + "; ".join(delivery_errors))
 
@@ -541,6 +669,7 @@ def main() -> int:
     )
     parser.add_argument("--push-sheets", action="store_true", dest="push_sheets")
     parser.add_argument("--skip-sheets", action="store_true", dest="skip_sheets")
+    parser.add_argument("--progress-target", dest="progress_target", default=None)
     args = parser.parse_args()
 
     summary = run_report(
@@ -556,6 +685,7 @@ def main() -> int:
         send_telegram_excel=args.send_telegram_excel,
         push_sheets=args.push_sheets,
         skip_sheets=args.skip_sheets,
+        progress_target=args.progress_target,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

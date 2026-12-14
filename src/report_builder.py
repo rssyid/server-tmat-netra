@@ -11,7 +11,6 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from src.parser import (
-    BULAN_ID,
     STATUS_ACTIVE,
     STATUS_LATE,
     STATUS_OFFLINE,
@@ -766,10 +765,10 @@ def _pt_local_block_label(row: StationReportRow) -> str:
     return f"{row.estate} Blok {row.block}"
 
 
-def _format_short_datetime_id(dt: datetime, reference_dt: datetime) -> str:
-    if dt.year == reference_dt.year:
-        return f"{dt.day} {BULAN_ID[dt.month]} pukul {dt.hour:02d}.{dt.minute:02d} WIB"
-    return f"{dt.day} {BULAN_ID[dt.month]} {dt.year} pukul {dt.hour:02d}.{dt.minute:02d} WIB"
+def _format_short_datetime_id(
+    dt: datetime, reference_dt: datetime | None = None
+) -> str:
+    return f"{dt.day}/{dt.month}/{dt.year % 100:02d} {dt.hour:02d}.{dt.minute:02d} WIB"
 
 
 def _format_telegram_problem_item(
@@ -778,7 +777,7 @@ def _format_telegram_problem_item(
     check_time_wib: datetime,
 ) -> str:
     tag = _plain_change_tag(row.change_label)
-    tag_suffix = f" ({tag})" if tag else ""
+    tag_suffix = f" (_{tag}_)" if tag else ""
     block_label = _pt_local_block_label(row)
 
     if row.last_timestamp_wib is None:
@@ -789,7 +788,7 @@ def _format_telegram_problem_item(
         status_line = f"{prefix} {row.duration_text}{tag_suffix}"
         last_str = _format_short_datetime_id(row.last_timestamp_wib, check_time_wib)
         tmat_part = (
-            f", TMAT {format_decimal_id(row.last_value_cm)} cm"
+            f" (TMAT {format_decimal_id(row.last_value_cm)} cm)"
             if row.last_value_cm is not None
             else ""
         )
@@ -1112,6 +1111,20 @@ def format_telegram_summary_html(summary_text: str) -> str:
         return f"<b>{safe_title}</b>"
     safe_rest = html.escape(lines[1], quote=False)
     return f"<b>{safe_title}</b>\n{safe_rest}"
+
+
+def build_telegram_progress_text(
+    percent: int,
+    detail: str,
+    *,
+    title: str = "Memperbarui data TMAT Netra360",
+    status_line: str | None = None,
+) -> str:
+    clamped = max(0, min(100, int(percent)))
+    filled = round(clamped / 10)
+    bar = ("█" * filled) + ("░" * (10 - filled))
+    progress_row = f"[{bar}] {status_line}" if status_line else f"[{bar}] {clamped}%"
+    return f"{title}\n{progress_row}\n{detail}"
 
 
 def build_telegram_document_caption(

@@ -211,3 +211,80 @@ def send_telegram_document(
         sent_count += 1
 
     return sent_count
+
+
+def edit_telegram_message(
+    bot_token: str,
+    chat_id: str,
+    message_id: int,
+    text: str,
+    *,
+    parse_mode: str | None = None,
+    reply_markup: dict[str, Any] | None = None,
+    disable_web_page_preview: bool = True,
+    timeout: float = 15.0,
+) -> bool:
+    clean_token = bot_token.strip()
+    clean_chat = str(chat_id).strip()
+    if not clean_token or not clean_chat or not message_id or not text.strip():
+        return False
+
+    url = f"{TELEGRAM_API_BASE}/bot{clean_token}/editMessageText"
+    payload: dict[str, Any] = {
+        "chat_id": clean_chat,
+        "message_id": int(message_id),
+        "text": text[:4096],
+        "disable_web_page_preview": disable_web_page_preview,
+    }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+
+    try:
+        resp = requests.post(url, json=payload, timeout=timeout)
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code == 200 and body.get("ok") is True:
+            return True
+        desc = _sanitize_token(str(body.get("description") or resp.text or ""), clean_token)
+        logger.warning("Gagal memperbarui progres Telegram (HTTP %s): %s", resp.status_code, desc[:200])
+        return False
+    except Exception as exc:
+        logger.warning(
+            "Gagal memperbarui progres Telegram: %s",
+            _sanitize_token(str(exc), clean_token),
+        )
+        return False
+
+
+def send_telegram_chat_action(
+    bot_token: str,
+    chat_id: str,
+    action: str = "typing",
+    *,
+    timeout: float = 10.0,
+) -> bool:
+    clean_token = bot_token.strip()
+    clean_chat = str(chat_id).strip()
+    if not clean_token or not clean_chat:
+        return False
+
+    url = f"{TELEGRAM_API_BASE}/bot{clean_token}/sendChatAction"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": clean_chat, "action": action},
+            timeout=timeout,
+        )
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code == 200 and body.get("ok") is True:
+            return True
+        desc = _sanitize_token(str(body.get("description") or resp.text or ""), clean_token)
+        logger.warning("Gagal mengirim chatAction Telegram (HTTP %s): %s", resp.status_code, desc[:200])
+        return False
+    except Exception as exc:
+        logger.warning(
+            "Gagal mengirim chatAction Telegram: %s",
+            _sanitize_token(str(exc), clean_token),
+        )
+        return False

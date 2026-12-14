@@ -5,7 +5,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -104,7 +104,12 @@ class NetraClient:
         self.retry_backoff = retry_backoff
         self.timeout_sec = timeout_sec
 
-    def _run_with_retry(self, action_name: str, fn):
+    def _run_with_retry(
+        self,
+        action_name: str,
+        fn,
+        on_retry: Callable[[int, int, int], None] | None = None,
+    ):
         last_exc: Exception | None = None
         for attempt in range(1, self.max_retries + 1):
             try:
@@ -120,6 +125,11 @@ class NetraClient:
                 )
                 if attempt < self.max_retries:
                     delay = self.retry_backoff[min(attempt - 1, len(self.retry_backoff) - 1)]
+                    if on_retry is not None:
+                        try:
+                            on_retry(attempt + 1, self.max_retries, delay)
+                        except Exception:
+                            pass
                     if delay > 0:
                         time.sleep(delay)
         raise RuntimeError(
@@ -260,7 +270,9 @@ class NetraClient:
         return data["results"]
 
     def fetch_all_stations(
-        self, check_time_wib: datetime | None = None
+        self,
+        check_time_wib: datetime | None = None,
+        on_retry: Callable[[int, int, int], None] | None = None,
     ) -> tuple[datetime, list[StationReading]]:
         check_dt = check_time_wib or datetime.now(WIB)
 
@@ -350,4 +362,4 @@ class NetraClient:
             ordered_readings = [readings_by_name[st.name] for st in stations]
             return check_dt, ordered_readings
 
-        return self._run_with_retry("Ambil data Grafana Netra360", _execute)
+        return self._run_with_retry("Ambil data Grafana Netra360", _execute, on_retry=on_retry)
