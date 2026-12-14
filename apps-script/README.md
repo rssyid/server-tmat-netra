@@ -114,20 +114,20 @@ Agar Telegram dapat mengirim klik tombol dan perintah Anda ke Google Apps Script
 
 ## Bagian 3: Setup Database Google Sheets (Balas Instan 1 Detik)
 
-Google Sheets menyimpan hasil setiap run GitHub Actions sehingga permintaan per PT di menu Telegram membalas sekitar satu detik tanpa menunggu Netra360.
+Google Sheets menyimpan hasil setiap run GitHub Actions pada 6 tab (`latest_stations`, `latest_pt_messages`, `history_runs`, `history_stations`, `latest_avail_7d_stations`, dan `latest_avail_7d_messages`) sehingga permintaan status alat maupun ketersediaan 7 hari per PT di menu Telegram membalas sekitar satu detik tanpa menunggu Netra360.
 
 ### Langkah 1: Perbarui Kode dan Versi Web App
 
 1. Pastikan Anda sudah menempel kode terbaru dari `apps-script/trigger_tmat.gs` ke `Code.gs` dan menyimpannya.
 2. Pilih **Deploy** > **Manage deployments** > ikon **Edit** (pensil) > ubah **Version** menjadi **New version** > pilih **Deploy**.
 
-### Langkah 2: Buat Database 4 Tab dan Perbarui Perintah Bot
+### Langkah 2: Buat Database 6 Tab dan Perbarui Perintah Bot
 
 1. Di **Editor**, pilih fungsi `setupSheetsDatabase`, lalu pilih **Run** dan izinkan akses Google Sheets saat Google meminta persetujuan.
-2. Skrip akan membuat file `Database Pantauan TMAT Netra360` di Google Drive Anda sekaligus menyimpan properti `SPREADSHEET_ID` dan `GAS_INGEST_SECRET`.
-3. Pilih fungsi `setupTelegramWebhook`, lalu pilih **Run** sekali lagi agar menu perintah `/segarkan` aktif di Telegram.
+2. Skrip akan membuat file `Database Pantauan TMAT Netra360` (atau menambahkan 2 tab ketersediaan 7 hari jika file sudah ada) sekaligus menyimpan properti `SPREADSHEET_ID` dan `GAS_INGEST_SECRET`.
+3. Pilih fungsi `setupTelegramWebhook`, lalu pilih **Run** sekali lagi agar menu perintah (`/menu`, `/cek`, `/data7`, `/segarkan`, `/kirim_semua`, `/bantuan`) aktif di Telegram.
 
-### Langkah 3: Simpan Dua Secret Baru di GitHub
+### Langkah 3: Simpan Dua Secret Baru di GitHub (Lewati Jika Sudah Pernah)
 
 1. Buka **Project Settings** > **Script Properties** di Google Apps Script, lalu salin nilai `WEB_APP_URL` dan `GAS_INGEST_SECRET`.
 2. Buka [pengaturan Secrets Actions di GitHub](https://github.com/rssyid/tmat-monitor/settings/secrets/actions).
@@ -136,6 +136,5 @@ Google Sheets menyimpan hasil setiap run GitHub Actions sehingga permintaan per 
 
 ### Langkah 4: Isi Data Pertama dan Uji Menu Instan
 
-1. Buka bot Telegram Anda, kirim `/menu`, lalu ketuk **Segarkan data dari Netra360 (~25 dtk)**.
-2. Setelah laporan selesai masuk, ketuk `/menu` > **Cek kondisi terakhir per PT (Instan) >** > **Riau (2 PT) >** > **THIP**.
-3. Pesan siap teruskan PT THIP akan muncul dalam sekitar satu detik.
+1. Buka bot Telegram Anda, kirim `/menu`, ketuk **Segarkan data dari Netra360 (~25 dtk) >**, lalu ketuk **Segarkan database saja (tanpa kirim pesan)** atau **Segarkan database dan Telegram**.
+2. Setelah progress bar selesai 100%, buka `/menu` lalu coba ketuk **Status alat per PT (Instan) >** dan **Ketersediaan 7 hari per PT (Instan) >** (atau ketik `/data7 THIP`). Pesan siap salin ke WhatsApp akan muncul dalam sekitar satu detik.

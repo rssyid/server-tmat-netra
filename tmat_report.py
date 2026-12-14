@@ -357,6 +357,11 @@ def _run_report_impl(
         db_snapshot_path.write_text(
             json.dumps(db_snapshot, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        avail_summary = (db_snapshot.get("availability_7d") or {}).get("summary_message")
+        if avail_summary:
+            (report_dir / "availability_7d_summary.txt").write_text(
+                avail_summary, encoding="utf-8"
+            )
 
         tg_json_path = report_dir / "telegram_messages.json"
         tg_json_path.write_text(
@@ -460,10 +465,11 @@ def _run_report_impl(
         }
 
     if summary["status"] == "ok":
-        progress.update(
-            85,
-            "Tahap 4 dari 5: Menyimpan data ke Google Sheets dan mengirim laporan...",
-        )
+        if skip_email and skip_telegram:
+            stage4_text = "Tahap 4 dari 5: Menyimpan data terbaru ke Google Sheets..."
+        else:
+            stage4_text = "Tahap 4 dari 5: Menyimpan data ke Google Sheets dan mengirim laporan..."
+        progress.update(85, stage4_text)
 
     if email_mode == "smtp" and not skip_email:
         try:
@@ -475,7 +481,7 @@ def _run_report_impl(
                     f"{summary['subject']}\n\n"
                     f"Dari {c['total']} alat terpantau: {c['aktif']} aktif, "
                     f"{c['terlambat']} terlambat, dan {c['tidak_kirim']} tidak kirim.\n"
-                    f"Buka tampilan HTML email ini atau lampiran Excel 3 sheet untuk rincian lengkap.\n"
+                    f"Buka tampilan HTML email ini atau lampiran Excel 4 sheet untuk rincian lengkap.\n"
                     f"Dashboard Netra360: {dashboard_url}"
                 )
             else:

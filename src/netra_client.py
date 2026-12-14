@@ -31,6 +31,9 @@ class StationReading:
     last_timestamp_wib: datetime | None
     last_value_cm: float | None
     source_window: str  # "7d", "all_time", or "never"
+    daily_counts_7d: tuple[tuple[str, int], ...] = ()
+    received_hours_7d: int | None = None
+    expected_hours_7d: int = 168
 
 
 def _split_grafana_custom_query(query: str) -> list[tuple[str, str]]:
@@ -79,6 +82,59 @@ def _extract_last_point(result_obj: dict[str, Any]) -> tuple[int, float] | None:
             if ts is not None and val is not None:
                 return int(ts), float(val)
     return None
+
+
+def _build_7d_calendar_window(
+    check_dt: datetime,
+) -> tuple[datetime, datetime, list[str]]:
+    avail_end_dt = check_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    avail_start_dt = avail_end_dt - timedelta(days=7)
+    date_strs = [(avail_start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+    return avail_start_dt, avail_end_dt, date_strs
+
+
+def _extract_daily_counts_7d(
+    result_obj: dict[str, Any],
+    avail_start_dt: datetime,
+    avail_end_dt: datetime,
+    date_strs: list[str],
+) -> tuple[tuple[str, int], ...]:
+    """Count unique non-null hourly slots per day within the 7 full calendar days [D-7, D-1]."""
+    seen_hours: set[tuple[str, int]] = set()
+    frames = result_obj.get("frames") or []
+    for frame in frames:
+        fields = (frame.get("schema") or {}).get("fields") or []
+        values = (frame.get("data") or {}).get("values") or []
+        if not fields or len(values) < 2:
+            continue
+
+        time_idx = 0
+        val_idx = 1
+        for idx, field in enumerate(fields):
+            fname = str(field.get("name", "")).lower()
+            ftype = str(field.get("type", "")).lower()
+            if fname == "time" or ftype == "time":
+                time_idx = idx
+            elif fname == "p01":
+                val_idx = idx
+
+        if time_idx >= len(values) or val_idx >= len(values):
+            continue
+
+        times = values[time_idx]
+        nums = values[val_idx]
+        for ts, val in zip(times, nums):
+            if ts is None or val is None:
+                continue
+            dt = datetime.fromtimestamp(int(ts) / 1000.0, tz=WIB)
+            if avail_start_dt <= dt < avail_end_dt:
+                seen_hours.add((dt.strftime("%Y-%m-%d"), dt.hour))
+
+    counts = {d: 0 for d in date_strs}
+    for date_key, _hour in seen_hours:
+        if date_key in counts:
+            counts[date_key] += 1
+    return tuple((d, counts[d]) for d in date_strs)
 
 
 class NetraClient:
@@ -290,7 +346,12 @@ class NetraClient:
             stations, datasource, measurement, value_expr = self._parse_dashboard(dashboard)
 
             now_ms = int(check_dt.timestamp() * 1000)
-            from_7d_ms = now_ms - self.lookback_days * 86400 * 1000
+            avail_start_dt, avail_end_dt, date_strs = _build_7d_calendar_window(check_dt)
+            from_7d_ms = min(
+                now_ms - self.lookback_days * 86400 * 1000,
+                int(avail_start_dt.timestamp() * 1000),
+            )
+            expected_7d = len(date_strs) * 24
 
             stage1_queries = [
                 {
@@ -307,9 +368,15 @@ class NetraClient:
 
             readings_by_name: dict[str, StationReading] = {}
             missing_stations: list[StationMeta] = []
+            empty_daily_7d = tuple((d, 0) for d in date_strs)
 
             for st in stations:
-                point = _extract_last_point(stage1_results.get(st.name, {}))
+                st_res = stage1_results.get(st.name, {})
+                daily_7d = _extract_daily_counts_7d(
+                    st_res, avail_start_dt, avail_end_dt, date_strs
+                )
+                received_7d = sum(cnt for _, cnt in daily_7d)
+                point = _extract_last_point(st_res)
                 if point is not None:
                     ts_ms, val = point
                     readings_by_name[st.name] = StationReading(
@@ -317,6 +384,9 @@ class NetraClient:
                         last_timestamp_wib=datetime.fromtimestamp(ts_ms / 1000, tz=WIB),
                         last_value_cm=round(val, 1),
                         source_window=f"{self.lookback_days}d",
+                        daily_counts_7d=daily_7d,
+                        received_hours_7d=received_7d,
+                        expected_hours_7d=expected_7d,
                     )
                 else:
                     missing_stations.append(st)
@@ -350,6 +420,9 @@ class NetraClient:
                             last_timestamp_wib=datetime.fromtimestamp(ts_ms / 1000, tz=WIB),
                             last_value_cm=round(val, 1),
                             source_window="all_time",
+                            daily_counts_7d=empty_daily_7d,
+                            received_hours_7d=0,
+                            expected_hours_7d=expected_7d,
                         )
                     else:
                         readings_by_name[st.name] = StationReading(
@@ -357,6 +430,9 @@ class NetraClient:
                             last_timestamp_wib=None,
                             last_value_cm=None,
                             source_window="never",
+                            daily_counts_7d=empty_daily_7d,
+                            received_hours_7d=0,
+                            expected_hours_7d=expected_7d,
                         )
 
             ordered_readings = [readings_by_name[st.name] for st in stations]

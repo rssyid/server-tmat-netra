@@ -19,7 +19,11 @@ from src.parser import (
     format_date_id,
     format_datetime_id,
     format_decimal_id,
+    format_int_id,
     format_percent_id,
+    format_period_7d_id,
+    format_short_day_month_label,
+    format_short_day_month_slash,
     time_of_day_period_id,
 )
 
@@ -48,6 +52,8 @@ EMAIL_STYLE_BLOCK = """
       .stack-cta { padding-top: 10px !important; }
       .alert-duration { font-size: 18px !important; }
       .compact-cell { padding: 8px 5px !important; }
+      .pt-head { padding: 8px 3px !important; font-size: 11px !important; line-height: 1.25 !important; }
+      .pt-cell { padding: 8px 3px !important; font-size: 12px !important; }
       .status-badge { padding: 2px 6px !important; font-size: 11px !important; }
       .btn-full-mobile { display: block !important; width: 100% !important; text-align: center !important; }
     }
@@ -76,9 +82,16 @@ def build_pt_summary(rows: list[StationReportRow]) -> list[dict[str, Any]]:
                 "aktif": 0,
                 "terlambat": 0,
                 "tidak_kirim": 0,
+                "received_7d": 0,
+                "expected_7d": 0,
+                "incomplete_7d": 0,
             }
         entry = grouped[key]
         entry["total"] += 1
+        entry["received_7d"] += row.received_hours_7d
+        entry["expected_7d"] += row.expected_hours_7d
+        if row.missing_hours_7d > 0:
+            entry["incomplete_7d"] += 1
         if row.status == STATUS_ACTIVE:
             entry["aktif"] += 1
         elif row.status == STATUS_LATE:
@@ -89,7 +102,9 @@ def build_pt_summary(rows: list[StationReportRow]) -> list[dict[str, Any]]:
     summary = list(grouped.values())
     for item in summary:
         total = item["total"]
+        exp_7d = item["expected_7d"]
         item["pct_aktif"] = round((item["aktif"] / total) * 100.0, 1) if total else 0.0
+        item["pct_avail_7d"] = round((item["received_7d"] / exp_7d) * 100.0, 1) if exp_7d else 0.0
     summary.sort(key=lambda x: (-x["tidak_kirim"], -x["terlambat"], x["region"], x["pt"]))
     return summary
 
@@ -367,22 +382,31 @@ def build_email_html(
     period = time_of_day_period_id(check_time_wib)
     header_title = f"Pantauan TMAT {period}"
     preheader = _build_preheader_text(problem_rows, aktif_cnt, total_cnt)
+    period_7d_label, _ = _extract_period_dates(check_time_wib, rows)
 
     pt_rows_html: list[str] = []
     for idx, item in enumerate(pt_summary):
         bg = "#FFFFFF" if idx % 2 == 0 else "#F9FAFB"
         off_style = "font-weight:700;color:#991B1B;" if item["tidak_kirim"] > 0 else "color:#4B5563;"
         late_style = "font-weight:700;color:#78350F;" if item["terlambat"] > 0 else "color:#4B5563;"
+        pct_7d = item["pct_avail_7d"]
+        if pct_7d < 80.0:
+            avail_style = "font-weight:700;color:#991B1B;"
+        elif pct_7d < 95.0:
+            avail_style = "font-weight:700;color:#78350F;"
+        else:
+            avail_style = "color:#111827;"
         pt_rows_html.append(
             f'<tr style="background-color:{bg};">'
-            '<td class="compact-cell" style="padding:9px 8px;border-bottom:1px solid #E5E7EB;color:#111827;">'
+            '<td class="pt-cell" style="padding:9px 8px;border-bottom:1px solid #E5E7EB;color:#111827;">'
             f'<div style="font-size:13px;font-weight:700;">{html.escape(item["pt"])}</div>'
             f'<div style="font-size:11px;color:#4B5563;">{html.escape(item["region"])}</div>'
             "</td>"
-            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;color:#14532D;font-weight:600;">{item["aktif"]}</td>'
-            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{late_style}">{item["terlambat"]}</td>'
-            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{off_style}">{item["tidak_kirim"]}</td>'
-            f'<td class="compact-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:right;font-size:13px;color:#111827;">{html.escape(format_percent_id(item["pct_aktif"]))}</td>'
+            f'<td class="pt-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;color:#14532D;font-weight:600;">{item["aktif"]}</td>'
+            f'<td class="pt-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{late_style}">{item["terlambat"]}</td>'
+            f'<td class="pt-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:center;font-size:13px;{off_style}">{item["tidak_kirim"]}</td>'
+            f'<td class="pt-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:right;font-size:13px;color:#111827;">{html.escape(format_percent_id(item["pct_aktif"]))}</td>'
+            f'<td class="pt-cell tabular" style="padding:9px 6px;border-bottom:1px solid #E5E7EB;text-align:right;font-size:13px;{avail_style}">{html.escape(format_percent_id(pct_7d))}</td>'
             "</tr>"
         )
 
@@ -468,15 +492,19 @@ def build_email_html(
           {summary_sentence}
         </p>
 
-        <h2 style="margin:0 0 10px 0;font-size:16px;font-weight:700;color:#14332B;">Ringkasan per PT</h2>
+        <h2 style="margin:0 0 6px 0;font-size:16px;font-weight:700;color:#14332B;">Ringkasan per PT</h2>
+        <p style="margin:0 0 10px 0;font-size:12px;color:#4B5563;">
+          Kolom % 7 hari menghitung kelengkapan data {html.escape(period_7d_label)} (target 24 data per hari).
+        </p>
         <table style="width:100%;border-collapse:collapse;font-size:13px;">
           <thead>
             <tr style="border-bottom:2px solid #14332B;color:#111827;text-align:left;">
-              <th class="compact-cell" style="padding:8px 8px;font-size:12px;font-weight:700;">PT</th>
-              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Aktif</th>
-              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Terlambat</th>
-              <th class="compact-cell" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Tidak kirim</th>
-              <th class="compact-cell" style="padding:8px 6px;text-align:right;font-size:12px;font-weight:700;">% aktif</th>
+              <th class="pt-head" style="padding:8px 8px;font-size:12px;font-weight:700;">PT</th>
+              <th class="pt-head" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Aktif</th>
+              <th class="pt-head" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Terlambat</th>
+              <th class="pt-head" style="padding:8px 6px;text-align:center;font-size:12px;font-weight:700;">Tidak kirim</th>
+              <th class="pt-head" style="padding:8px 6px;text-align:right;font-size:12px;font-weight:700;">% aktif</th>
+              <th class="pt-head" style="padding:8px 6px;text-align:right;font-size:12px;font-weight:700;">% 7 hari</th>
             </tr>
           </thead>
           <tbody>
@@ -514,7 +542,7 @@ def build_email_html(
           Batas status: aktif hingga {active_max_hours:g} jam, terlambat lebih dari {active_max_hours:g} hingga {late_max_hours:g} jam, tidak kirim lebih dari {late_max_hours:g} jam.
         </p>
         <p style="margin:0;font-size:12px;color:#4B5563;line-height:1.5;">
-          Lampiran Excel memuat 3 lembar kerja: Alat Bermasalah, Semua Alat, dan Rekap per PT. Tanda (&gt;7 hari) menandakan data terakhir diambil dari pencarian mundur di luar rentang 7 hari.
+          Lampiran Excel memuat 4 lembar kerja: Alat Bermasalah, Semua Alat, Rekap per PT, dan Ketersediaan 7 Hari. Tanda (&gt;7 hari) menandakan data terakhir diambil dari pencarian mundur di luar rentang 7 hari.
         </p>
       </footer>
     </main>
@@ -714,7 +742,9 @@ def build_excel_report(
     _write_station_sheet(ws_all, rows, header_fill_hex="14332B")
 
     ws_pt = wb.create_sheet(title="Rekap per PT")
-    ws_pt.append(["Wilayah", "PT", "Total alat", "Aktif", "Terlambat", "Tidak kirim", "% aktif"])
+    ws_pt.append(
+        ["Wilayah", "PT", "Total alat", "Aktif", "Terlambat", "Tidak kirim", "% aktif", "% 7 hari"]
+    )
     for item in build_pt_summary(rows):
         ws_pt.append(
             [
@@ -725,6 +755,7 @@ def build_excel_report(
                 item["terlambat"],
                 item["tidak_kirim"],
                 item["pct_aktif"] / 100.0,
+                item["pct_avail_7d"] / 100.0,
             ]
         )
         r_idx = ws_pt.max_row
@@ -732,11 +763,99 @@ def build_excel_report(
             ws_pt.cell(row=r_idx, column=c).alignment = Alignment(
                 horizontal="center", vertical="center"
             )
-        pct_cell = ws_pt.cell(row=r_idx, column=7)
-        pct_cell.number_format = "0.0%"
-        pct_cell.alignment = Alignment(horizontal="right", vertical="center")
+        for pct_col in (7, 8):
+            pct_cell = ws_pt.cell(row=r_idx, column=pct_col)
+            pct_cell.number_format = "0.0%"
+            pct_cell.alignment = Alignment(horizontal="right", vertical="center")
 
     _style_worksheet(ws_pt, header_fill_hex="14332B")
+
+    ws_avail = wb.create_sheet(title="Ketersediaan 7 Hari")
+    day_keys: list[str] = []
+    for r in rows:
+        if r.daily_counts_7d:
+            day_keys = [d for d, _ in r.daily_counts_7d]
+            break
+    day_headers = (
+        [format_short_day_month_label(d) for d in day_keys]
+        if day_keys
+        else [f"Hari {i}" for i in range(1, 8)]
+    )
+    ws_avail.append(
+        [
+            "No",
+            "Wilayah",
+            "PT",
+            "Estate",
+            "Blok",
+            "Nama stasiun",
+            "Data masuk",
+            "Target (168)",
+            "Kurang (jam)",
+            "% tersedia",
+        ]
+        + day_headers
+    )
+    avail_sorted = sorted(
+        rows,
+        key=lambda r: (r.availability_pct_7d, r.pt, r.estate, r.block, r.station_name),
+    )
+    fill_bad = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+    font_bad = Font(name="Calibri", size=10, bold=True, color="991B1B")
+    fill_warn = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    font_warn = Font(name="Calibri", size=10, bold=True, color="78350F")
+    fill_good = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+    font_good = Font(name="Calibri", size=10, bold=True, color="14532D")
+
+    for idx, row in enumerate(avail_sorted, start=1):
+        day_vals = [cnt for _, cnt in row.daily_counts_7d] if row.daily_counts_7d else [0] * 7
+        ws_avail.append(
+            [
+                idx,
+                row.region,
+                row.pt,
+                row.estate,
+                row.block,
+                row.station_name,
+                row.received_hours_7d,
+                row.expected_hours_7d,
+                row.missing_hours_7d,
+                row.availability_pct_7d / 100.0,
+            ]
+            + day_vals
+        )
+        r_idx = ws_avail.max_row
+        ws_avail.cell(row=r_idx, column=1).alignment = Alignment(
+            horizontal="center", vertical="center"
+        )
+        for col_c in range(7, 10):
+            ws_avail.cell(row=r_idx, column=col_c).alignment = Alignment(
+                horizontal="center", vertical="center"
+            )
+        pct_cell = ws_avail.cell(row=r_idx, column=10)
+        pct_cell.number_format = "0.0%"
+        pct_cell.alignment = Alignment(horizontal="right", vertical="center")
+        if row.availability_pct_7d < 80.0:
+            pct_cell.fill = fill_bad
+            pct_cell.font = font_bad
+        elif row.availability_pct_7d < 100.0:
+            pct_cell.fill = fill_warn
+            pct_cell.font = font_warn
+        else:
+            pct_cell.fill = fill_good
+            pct_cell.font = font_good
+
+        for day_offset, day_cnt in enumerate(day_vals):
+            d_cell = ws_avail.cell(row=r_idx, column=11 + day_offset)
+            d_cell.alignment = Alignment(horizontal="center", vertical="center")
+            if day_cnt == 0:
+                d_cell.fill = fill_bad
+                d_cell.font = font_bad
+            elif day_cnt < 24:
+                d_cell.fill = fill_warn
+                d_cell.font = font_warn
+
+    _style_worksheet(ws_avail, header_fill_hex="14332B")
 
     wb.save(output_path)
     return output_path
@@ -1142,6 +1261,207 @@ def build_telegram_document_caption(
     return caption[:TELEGRAM_MAX_CAPTION_LEN]
 
 
+def _extract_period_dates(
+    check_time_wib: datetime,
+    rows: list[StationReportRow],
+) -> tuple[str, list[str]]:
+    date_keys: list[str] = []
+    for row in rows:
+        if row.daily_counts_7d:
+            date_keys = [d for d, _ in row.daily_counts_7d]
+            break
+    period_label = format_period_7d_id(check_time_wib, date_keys)
+    return period_label, date_keys
+
+
+def _format_daily_breakdown(daily_counts_7d: tuple[tuple[str, int], ...]) -> str:
+    return ", ".join(f"{format_short_day_month_slash(d)}:{c}" for d, c in daily_counts_7d)
+
+
+def build_telegram_availability_summary_message(
+    check_time_wib: datetime,
+    rows: list[StationReportRow],
+) -> str:
+    period_label, _ = _extract_period_dates(check_time_wib, rows)
+    total_cnt = len(rows)
+    tot_rec = sum(r.received_hours_7d for r in rows)
+    tot_exp = sum(r.expected_hours_7d for r in rows)
+    overall_pct = round((tot_rec / tot_exp) * 100.0, 1) if tot_exp else 0.0
+
+    groups = _group_rows_by_pt(rows)
+    pt_stats: list[dict[str, Any]] = []
+    for g in groups:
+        pt_rows = g["rows"]
+        rec_pt = sum(r.received_hours_7d for r in pt_rows)
+        exp_pt = sum(r.expected_hours_7d for r in pt_rows)
+        pct_pt = round((rec_pt / exp_pt) * 100.0, 1) if exp_pt else 0.0
+        incomplete_cnt = sum(1 for r in pt_rows if r.missing_hours_7d > 0)
+        pt_stats.append(
+            {
+                "pt": g["pt"],
+                "region_label": g["region_label"],
+                "total": len(pt_rows),
+                "incomplete": incomplete_cnt,
+                "pct": pct_pt,
+            }
+        )
+
+    incomplete_pts = [s for s in pt_stats if s["incomplete"] > 0]
+    incomplete_pts.sort(key=lambda s: (s["pct"], -s["incomplete"], s["region_label"], s["pt"]))
+    full_pts = sorted(s["pt"] for s in pt_stats if s["incomplete"] == 0)
+
+    header = (
+        "Ringkasan ketersediaan 7 hari semua PT\n"
+        f"Periode: {period_label} (target 24 data/hari)"
+    )
+    overall_line = (
+        f"Total {total_cnt} alat: {format_percent_id(overall_pct)} "
+        f"({format_int_id(tot_rec)} dari {format_int_id(tot_exp)} data)."
+    )
+
+    if not incomplete_pts:
+        return "\n\n".join(
+            [
+                header,
+                overall_line,
+                f"Semua {total_cnt} alat di semua PT lengkap 100% selama 7 hari terakhir.",
+            ]
+        )[:TELEGRAM_MAX_MESSAGE_LEN]
+
+    pt_lines = [f"Perlu perhatian ({len(incomplete_pts)} PT):"]
+    for idx, item in enumerate(incomplete_pts, start=1):
+        pt_lines.append(
+            f"{idx}. {item['pt']} ({item['region_label']}): {format_percent_id(item['pct'])} "
+            f"({item['incomplete']} dari {item['total']} alat belum penuh)"
+        )
+
+    parts = [header, overall_line, "\n".join(pt_lines)]
+    if full_pts:
+        parts.append(f"Lengkap 100% ({len(full_pts)} PT): {', '.join(full_pts)}.")
+    return "\n\n".join(parts)[:TELEGRAM_MAX_MESSAGE_LEN]
+
+
+def build_telegram_availability_pt_message(
+    check_time_wib: datetime,
+    pt: str,
+    pt_rows: list[StationReportRow],
+) -> str:
+    period_label, _ = _extract_period_dates(check_time_wib, pt_rows)
+    total_pt = len(pt_rows)
+    rec_pt = sum(r.received_hours_7d for r in pt_rows)
+    exp_pt = sum(r.expected_hours_7d for r in pt_rows)
+    pct_pt = round((rec_pt / exp_pt) * 100.0, 1) if exp_pt else 0.0
+
+    incomplete = [r for r in pt_rows if r.missing_hours_7d > 0]
+    incomplete.sort(key=lambda r: (r.availability_pct_7d, r.estate, r.block, r.station_name))
+    full_cnt = total_pt - len(incomplete)
+
+    header = (
+        f"*Ketersediaan Data 7 Hari PT {pt}*\n"
+        f"Periode: {period_label} (target 24 data/hari)"
+    )
+
+    if not incomplete:
+        body = (
+            f"*Semua {total_pt} alat lengkap 100%* "
+            f"({format_int_id(rec_pt)} dari {format_int_id(exp_pt)} data).\n"
+            "Tidak ada blok yang kehilangan data selama 7 hari terakhir."
+        )
+        return "\n\n".join([header, body])[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
+
+    if full_cnt > 0:
+        count_line = f"*{len(incomplete)} dari {total_pt} alat* belum penuh ({full_cnt} alat lengkap 100%)."
+    else:
+        count_line = f"*{len(incomplete)} dari {total_pt} alat* belum penuh."
+
+    summary_block = (
+        f"*Ketersediaan PT {pt}: {format_percent_id(pct_pt)}* "
+        f"({format_int_id(rec_pt)} dari {format_int_id(exp_pt)} data).\n"
+        f"{count_line}"
+    )
+    intro_line = "Blok dengan data belum penuh:"
+    footer = "Mohon cek kestabilan baterai, panel surya, atau sinyal pada blok di atas."
+
+    items: list[str] = []
+    for idx, row in enumerate(incomplete, start=1):
+        pct_str = format_percent_id(row.availability_pct_7d)
+        daily_str = _format_daily_breakdown(row.daily_counts_7d)
+        item_lines = [
+            f"{idx}. *{_pt_local_block_label(row)}*",
+            f"   {pct_str} ({row.received_hours_7d}/{row.expected_hours_7d} data, _kurang {row.missing_hours_7d} jam_)",
+        ]
+        if daily_str:
+            item_lines.append(f"   Per hari: {daily_str}")
+        items.append("\n".join(item_lines))
+
+    full_text = "\n\n".join([header, summary_block, intro_line, "\n\n".join(items), footer])
+    if len(full_text) <= TELEGRAM_PT_COPY_BOX_MAX_LEN:
+        return full_text
+
+    kept_items: list[str] = []
+    for idx, item in enumerate(items):
+        remaining_after_this = len(items) - (idx + 1)
+        reserve_notice = (
+            f"... dan {remaining_after_this} alat lainnya. "
+            "Lihat rincian lengkap pada Sheet Ketersediaan 7 Hari di lampiran Excel."
+            if remaining_after_this > 0
+            else ""
+        )
+        candidate_blocks = [header, summary_block, intro_line, "\n\n".join(kept_items + [item])]
+        if reserve_notice:
+            candidate_blocks.append(reserve_notice)
+        candidate_blocks.append(footer)
+        if len("\n\n".join(candidate_blocks)) > TELEGRAM_PT_COPY_BOX_MAX_LEN:
+            break
+        kept_items.append(item)
+
+    remaining = len(items) - len(kept_items)
+    if not kept_items:
+        truncated = "\n\n".join(
+            [
+                header,
+                summary_block,
+                f"Daftar {len(items)} alat terlalu panjang untuk satu pesan. Lihat rincian lengkap pada Sheet Ketersediaan 7 Hari di lampiran Excel.",
+                footer,
+            ]
+        )
+        return truncated[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
+
+    final_blocks = [header, summary_block, intro_line, "\n\n".join(kept_items)]
+    if remaining > 0:
+        final_blocks.append(
+            f"... dan {remaining} alat lainnya. Lihat rincian lengkap pada Sheet Ketersediaan 7 Hari di lampiran Excel."
+        )
+    final_blocks.append(footer)
+    return "\n\n".join(final_blocks)[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
+
+
+def build_telegram_availability_pt_messages(
+    check_time_wib: datetime,
+    rows: list[StationReportRow],
+    *,
+    filter_pt: str | None = None,
+    include_all_pts: bool = True,
+) -> list[dict[str, str]]:
+    clean_filter = (filter_pt or "").strip().upper() or None
+    messages: list[dict[str, str]] = []
+    for group in _group_rows_by_pt(rows):
+        pt_code = group["pt"]
+        pt_rows = group["rows"]
+        if clean_filter is not None and pt_code.upper() != clean_filter:
+            continue
+        incomplete_cnt = sum(1 for r in pt_rows if r.missing_hours_7d > 0)
+        if clean_filter is None and not include_all_pts and incomplete_cnt == 0:
+            continue
+        text = build_telegram_availability_pt_message(
+            check_time_wib=check_time_wib,
+            pt=pt_code,
+            pt_rows=pt_rows,
+        )
+        messages.append({"pt": pt_code, "text": text})
+    return messages
+
+
 def build_database_snapshot_payload(
     check_time_wib: datetime,
     rows: list[StationReportRow],
@@ -1217,6 +1537,55 @@ def build_database_snapshot_payload(
         for row in rows
     ]
 
+    period_7d_label, dates_7d = _extract_period_dates(check_time_wib, rows)
+    tot_rec_7d = sum(r.received_hours_7d for r in rows)
+    tot_exp_7d = sum(r.expected_hours_7d for r in rows)
+    overall_pct_7d = round((tot_rec_7d / tot_exp_7d) * 100.0, 1) if tot_exp_7d else 0.0
+    avail_summary_message = build_telegram_availability_summary_message(check_time_wib, rows)
+
+    avail_pt_messages: list[dict[str, Any]] = []
+    for group in groups:
+        pt_code = group["pt"]
+        pt_rows = group["rows"]
+        rec_pt = sum(r.received_hours_7d for r in pt_rows)
+        exp_pt = sum(r.expected_hours_7d for r in pt_rows)
+        pct_pt = round((rec_pt / exp_pt) * 100.0, 1) if exp_pt else 0.0
+        incomplete_cnt = sum(1 for r in pt_rows if r.missing_hours_7d > 0)
+        avail_msg = build_telegram_availability_pt_message(check_time_wib, pt_code, pt_rows)
+        avail_pt_messages.append(
+            {
+                "pt": pt_code,
+                "region": group["region_label"],
+                "total": len(pt_rows),
+                "complete_count": len(pt_rows) - incomplete_cnt,
+                "incomplete_count": incomplete_cnt,
+                "received_hours": rec_pt,
+                "expected_hours": exp_pt,
+                "availability_pct": pct_pt,
+                "message_text": avail_msg,
+            }
+        )
+
+    avail_stations_payload = [
+        {
+            "station_name": row.station_name,
+            "imei": row.imei,
+            "region": row.region,
+            "pt": row.pt,
+            "estate": row.estate,
+            "block": row.block,
+            "received_hours": row.received_hours_7d,
+            "expected_hours": row.expected_hours_7d,
+            "missing_hours": row.missing_hours_7d,
+            "availability_pct": row.availability_pct_7d,
+            "daily_counts": [cnt for _, cnt in row.daily_counts_7d],
+        }
+        for row in sorted(
+            rows,
+            key=lambda r: (r.availability_pct_7d, r.pt, r.estate, r.block, r.station_name),
+        )
+    ]
+
     return {
         "checked_at_wib": check_time_wib.isoformat(),
         "checked_at_label": format_datetime_id(check_time_wib),
@@ -1232,4 +1601,17 @@ def build_database_snapshot_payload(
         "summary_message": summary_message,
         "pt_messages": pt_messages,
         "stations": stations_payload,
+        "availability_7d": {
+            "period_label": period_7d_label,
+            "dates": dates_7d,
+            "overall": {
+                "total_stations": len(rows),
+                "received_hours": tot_rec_7d,
+                "expected_hours": tot_exp_7d,
+                "pct": overall_pct_7d,
+            },
+            "summary_message": avail_summary_message,
+            "pt_messages": avail_pt_messages,
+            "stations": avail_stations_payload,
+        },
     }

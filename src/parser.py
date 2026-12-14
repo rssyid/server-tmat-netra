@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable
 
 from src.netra_client import StationReading
@@ -83,6 +83,46 @@ def format_percent_id(val: float) -> str:
     return f"{val:.1f}%".replace(".", ",")
 
 
+def format_int_id(val: int) -> str:
+    return f"{int(val):,}".replace(",", ".")
+
+
+def get_7d_calendar_dates(check_time_wib: datetime) -> list[datetime]:
+    end_midnight = check_time_wib.replace(hour=0, minute=0, second=0, microsecond=0)
+    return [end_midnight - timedelta(days=7 - i) for i in range(7)]
+
+
+def format_period_7d_id(
+    check_time_wib: datetime,
+    dates_iso: tuple[str, ...] | list[str] = (),
+) -> str:
+    if dates_iso:
+        start = datetime.strptime(dates_iso[0], "%Y-%m-%d")
+        end = datetime.strptime(dates_iso[-1], "%Y-%m-%d")
+    else:
+        cal_dates = get_7d_calendar_dates(check_time_wib)
+        start, end = cal_dates[0], cal_dates[-1]
+
+    if start.year == end.year and start.month == end.month:
+        return f"{start.day} sampai {end.day} {BULAN_ID[end.month]} {end.year}"
+    if start.year == end.year:
+        return f"{start.day} {BULAN_ID[start.month]} sampai {end.day} {BULAN_ID[end.month]} {end.year}"
+    return (
+        f"{start.day} {BULAN_ID[start.month]} {start.year} sampai "
+        f"{end.day} {BULAN_ID[end.month]} {end.year}"
+    )
+
+
+def format_short_day_month_slash(date_iso: str) -> str:
+    dt = datetime.strptime(date_iso, "%Y-%m-%d")
+    return f"{dt.day}/{dt.month}"
+
+
+def format_short_day_month_label(date_iso: str) -> str:
+    dt = datetime.strptime(date_iso, "%Y-%m-%d")
+    return f"{dt.day} {BULAN_ID_SINGKAT[dt.month]}"
+
+
 def build_single_view_url(base_url: str, org_id: str, imei: str) -> str:
     clean_base = base_url.rstrip("/")
     return f"{clean_base}/d/tmat-kpn-single/tmat-single-view?orgId={org_id}&var-station={imei}"
@@ -103,6 +143,19 @@ class StationReportRow:
     duration_text: str
     last_value_cm: float | None
     source_window: str
+    daily_counts_7d: tuple[tuple[str, int], ...] = ()
+    received_hours_7d: int = 0
+    expected_hours_7d: int = 168
+
+    @property
+    def missing_hours_7d(self) -> int:
+        return max(0, self.expected_hours_7d - self.received_hours_7d)
+
+    @property
+    def availability_pct_7d(self) -> float:
+        if not self.expected_hours_7d:
+            return 0.0
+        return round((self.received_hours_7d / self.expected_hours_7d) * 100.0, 1)
 
     @property
     def last_timestamp_str(self) -> str:
@@ -236,6 +289,20 @@ def build_report_rows(
             active_max_hours=active_max_hours,
             late_max_hours=late_max_hours,
         )
+        if reading.daily_counts_7d:
+            daily_7d = reading.daily_counts_7d
+            received_7d = sum(cnt for _, cnt in daily_7d)
+            expected_7d = reading.expected_hours_7d or (len(daily_7d) * 24)
+        elif reading.received_hours_7d is not None:
+            daily_7d = ()
+            received_7d = reading.received_hours_7d
+            expected_7d = reading.expected_hours_7d or 168
+        else:
+            default_dates = [d.strftime("%Y-%m-%d") for d in get_7d_calendar_dates(check_time_wib)]
+            daily_7d = tuple((d, 0) for d in default_dates)
+            received_7d = 0
+            expected_7d = len(default_dates) * 24
+
         rows.append(
             StationReportRow(
                 station_name=reading.meta.name,
@@ -251,6 +318,9 @@ def build_report_rows(
                 duration_text=format_duration_id(age_hours),
                 last_value_cm=reading.last_value_cm,
                 source_window=reading.source_window,
+                daily_counts_7d=daily_7d,
+                received_hours_7d=received_7d,
+                expected_hours_7d=expected_7d,
             )
         )
 

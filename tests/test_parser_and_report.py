@@ -14,7 +14,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.netra_client import WIB, NetraClient, StationMeta, StationReading
+from src.netra_client import (
+    WIB,
+    NetraClient,
+    StationMeta,
+    StationReading,
+    _build_7d_calendar_window,
+    _extract_daily_counts_7d,
+)
 from src.parser import (
     STATUS_ACTIVE,
     STATUS_LATE,
@@ -25,7 +32,9 @@ from src.parser import (
     format_datetime_id,
     format_decimal_id,
     format_duration_id,
+    format_int_id,
     format_percent_id,
+    format_period_7d_id,
     parse_station_name,
 )
 from src.report_builder import (
@@ -38,6 +47,8 @@ from src.report_builder import (
     build_error_subject,
     build_excel_report,
     build_report_subject,
+    build_telegram_availability_pt_message,
+    build_telegram_availability_summary_message,
     build_telegram_document_caption,
     build_telegram_error_message,
     build_telegram_progress_text,
@@ -383,11 +394,19 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             xlsx_path = Path(tmpdir) / "Laporan_TMAT_2026-12-12.xlsx"
             build_excel_report(xlsx_path, rows)
             wb = load_workbook(xlsx_path)
-            self.assertEqual(wb.sheetnames, ["Alat Bermasalah", "Semua Alat", "Rekap per PT"])
+            self.assertEqual(
+                wb.sheetnames,
+                ["Alat Bermasalah", "Semua Alat", "Rekap per PT", "Ketersediaan 7 Hari"],
+            )
             self.assertEqual(wb["Alat Bermasalah"].max_row, 4)
             self.assertEqual(wb["Semua Alat"].max_row, 5)
             self.assertEqual(wb["Rekap per PT"].max_row, 4)
+            self.assertEqual(wb["Rekap per PT"].max_column, 8)
+            self.assertEqual(wb["Ketersediaan 7 Hari"].max_row, 5)
+            self.assertEqual(wb["Ketersediaan 7 Hari"].max_column, 17)
             self.assertEqual(wb["Alat Bermasalah"].cell(row=2, column=7).value, "Tidak kirim")
+        self.assertIn("% 7 hari", html_body)
+        self.assertIn("Ketersediaan 7 Hari", html_body)
 
     def test_retry_failure_and_error_report(self) -> None:
         client = NetraClient(
@@ -1206,6 +1225,186 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         self.assertIn("Mencoba ulang percobaan 2 dari 2", edit_calls[1]["text"])
         self.assertIn("Berhenti di tahap 2 dari 5", edit_calls[2]["text"])
         self.assertIsNotNone(edit_calls[2]["kwargs"]["reply_markup"])
+
+    def test_7d_availability_window_dedup_reports_and_snapshot(self) -> None:
+        check_dt = datetime(2026, 12, 14, 16, 50, tzinfo=WIB)
+        self.assertEqual(format_int_id(5524), "5.524")
+        self.assertEqual(format_period_7d_id(check_dt), "7 sampai 13 Desember 2026")
+        self.assertEqual(
+            format_period_7d_id(
+                check_dt,
+                ["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"],
+            ),
+            "28 November sampai 4 Desember 2026",
+        )
+
+        avail_start, avail_end, date_strs = _build_7d_calendar_window(check_dt)
+        self.assertEqual(date_strs[0], "2026-12-07")
+        self.assertEqual(date_strs[-1], "2026-12-13")
+
+        # Include full 24h for 7 days + duplicate timestamp on Dec 7 00:xx + D-0 point on Dec 14 01:00
+        times_ms: list[int] = []
+        vals: list[float] = []
+        for d_idx in range(7):
+            day_dt = avail_start + timedelta(days=d_idx)
+            for h in range(24):
+                times_ms.append(int((day_dt + timedelta(hours=h)).timestamp() * 1000))
+                vals.append(-35.0)
+        # Duplicate hour & D-0 point & null point must NOT push daily/weekly count above 24 / 168
+        times_ms.append(int((avail_start + timedelta(minutes=15)).timestamp() * 1000))
+        vals.append(-35.1)
+        times_ms.append(int((avail_end + timedelta(hours=1)).timestamp() * 1000))
+        vals.append(-35.2)
+        times_ms.append(int((avail_start + timedelta(days=1, hours=2)).timestamp() * 1000))
+        vals.append(None)  # type: ignore[arg-type]
+
+        fake_result = {
+            "frames": [
+                {
+                    "schema": {"fields": [{"name": "Time", "type": "time"}, {"name": "p01", "type": "number"}]},
+                    "data": {"values": [times_ms, vals]},
+                }
+            ]
+        }
+        daily_full = _extract_daily_counts_7d(fake_result, avail_start, avail_end, date_strs)
+        self.assertEqual(len(daily_full), 7)
+        self.assertTrue(all(cnt == 24 for _, cnt in daily_full))
+        self.assertEqual(sum(cnt for _, cnt in daily_full), 168)
+
+        # Build readings with mixed 7d completeness
+        daily_thip_low = tuple(zip(date_strs, [6, 0, 0, 0, 0, 0, 0]))
+        daily_thip_mid = tuple(zip(date_strs, [24, 24, 24, 10, 13, 0, 0]))
+        readings = [
+            StationReading(
+                meta=StationMeta("BAS - A07", "1001", "Kalbar", "BAS", "BAS"),
+                last_timestamp_wib=check_dt - timedelta(hours=1),
+                last_value_cm=-41.3,
+                source_window="7d",
+                daily_counts_7d=daily_full,
+                received_hours_7d=168,
+                expected_hours_7d=168,
+            ),
+            StationReading(
+                meta=StationMeta("THIP EBO - 75-11", "1002", "Riau", "THIP", "THIP"),
+                last_timestamp_wib=check_dt - timedelta(days=7),
+                last_value_cm=-36.6,
+                source_window="7d",
+                daily_counts_7d=daily_thip_low,
+                received_hours_7d=6,
+                expected_hours_7d=168,
+            ),
+            StationReading(
+                meta=StationMeta("THIP BEL - 49-33", "1003", "Riau", "THIP", "THIP"),
+                last_timestamp_wib=check_dt - timedelta(days=2),
+                last_value_cm=-43.6,
+                source_window="7d",
+                daily_counts_7d=daily_thip_mid,
+                received_hours_7d=95,
+                expected_hours_7d=168,
+            ),
+            StationReading(
+                meta=StationMeta("THIP KEM - 54", "1004", "Riau", "THIP", "THIP"),
+                last_timestamp_wib=check_dt - timedelta(hours=1),
+                last_value_cm=-20.4,
+                source_window="7d",
+                daily_counts_7d=daily_full,
+                received_hours_7d=168,
+                expected_hours_7d=168,
+            ),
+        ]
+        rows = build_report_rows(check_dt, readings)
+
+        summary_7d = build_telegram_availability_summary_message(check_dt, rows)
+        self.assertIn("Ringkasan ketersediaan 7 hari semua PT", summary_7d)
+        self.assertIn("7 sampai 13 Desember 2026 (target 24 data/hari)", summary_7d)
+        self.assertIn("Perlu perhatian (1 PT):", summary_7d)
+        self.assertIn("THIP (Riau): 53,4% (2 dari 3 alat belum penuh)", summary_7d)
+        self.assertIn("Lengkap 100% (1 PT): BAS.", summary_7d)
+        self.assertNotIn("\u2014", summary_7d)
+
+        thip_rows = [r for r in rows if r.pt == "THIP"]
+        thip_7d = build_telegram_availability_pt_message(check_dt, "THIP", thip_rows)
+        self.assertIn("*Ketersediaan Data 7 Hari PT THIP*", thip_7d)
+        self.assertIn("*2 dari 3 alat* belum penuh (1 alat lengkap 100%).", thip_7d)
+        self.assertIn("1. *EBO Blok 75-11*", thip_7d)
+        self.assertIn("3,6% (6/168 data, _kurang 162 jam_)", thip_7d)
+        self.assertIn("Per hari: 7/12:6, 8/12:0, 9/12:0, 10/12:0, 11/12:0, 12/12:0, 13/12:0", thip_7d)
+        self.assertIn("2. *BEL Blok 49-33*", thip_7d)
+        self.assertLess(thip_7d.index("EBO Blok 75-11"), thip_7d.index("BEL Blok 49-33"))
+        self.assertNotIn("KEM Blok 54", thip_7d)
+        self.assertNotIn("\u2014", thip_7d)
+
+        bas_rows = [r for r in rows if r.pt == "BAS"]
+        bas_7d = build_telegram_availability_pt_message(check_dt, "BAS", bas_rows)
+        self.assertIn("*Semua 1 alat lengkap 100%* (168 dari 168 data).", bas_7d)
+        self.assertNotIn("\u2014", bas_7d)
+
+        # Verify truncation safety under 3900 chars for many incomplete stations
+        many_incomplete = [
+            StationReading(
+                meta=StationMeta(
+                    f"THIP NAS - {i:02d}-01",
+                    f"867573071900{i:03d}",
+                    "Riau",
+                    "THIP",
+                    "THIP",
+                ),
+                last_timestamp_wib=check_dt - timedelta(days=1),
+                last_value_cm=-30.0,
+                source_window="7d",
+                daily_counts_7d=tuple(zip(date_strs, [10, 10, 10, 10, 10, 10, 10])),
+                received_hours_7d=70,
+                expected_hours_7d=168,
+            )
+            for i in range(1, 46)
+        ]
+        many_rows = build_report_rows(check_dt, many_incomplete)
+        trunc_7d = build_telegram_availability_pt_message(check_dt, "THIP", many_rows)
+        self.assertLessEqual(len(trunc_7d), TELEGRAM_PT_COPY_BOX_MAX_LEN)
+        self.assertIn("Sheet Ketersediaan 7 Hari", trunc_7d)
+        self.assertNotIn("\u2014", trunc_7d)
+
+        # Verify snapshot payload contains complete availability_7d block and no HTML tags
+        snap = build_database_snapshot_payload(
+            check_time_wib=check_dt,
+            rows=rows,
+            highlights={"newly_offline": [], "newly_late": [], "recovered": []},
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+        )
+        avail_block = snap["availability_7d"]
+        self.assertEqual(avail_block["period_label"], "7 sampai 13 Desember 2026")
+        self.assertEqual(avail_block["dates"], date_strs)
+        self.assertEqual(len(avail_block["stations"]), 4)
+        self.assertEqual({p["pt"] for p in avail_block["pt_messages"]}, {"THIP", "BAS"})
+        self.assertNotIn("<pre>", json.dumps(snap, ensure_ascii=False))
+        self.assertNotIn("\u2014", json.dumps(snap, ensure_ascii=False))
+
+        # Verify email HTML + 4-sheet Excel output together
+        email_html = build_email_html(
+            check_time_wib=check_dt,
+            rows=rows,
+            highlights={"newly_offline": [], "newly_late": [], "recovered": []},
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            active_max_hours=3.0,
+            late_max_hours=24.0,
+        )
+        self.assertIn("% 7 hari", email_html)
+        self.assertIn("53,4%", email_html)
+        self.assertIn("100%", email_html)
+        self.assertNotIn("\u2014", email_html)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx = Path(tmpdir) / "avail_test.xlsx"
+            build_excel_report(xlsx, rows)
+            wb = load_workbook(xlsx)
+            ws4 = wb["Ketersediaan 7 Hari"]
+            self.assertEqual(ws4.cell(row=1, column=10).value, "% tersedia")
+            self.assertEqual(ws4.cell(row=1, column=11).value, "7 Des")
+            self.assertEqual(ws4.cell(row=1, column=17).value, "13 Des")
+            # Lowest availability (THIP EBO - 75-11: 6/168) sorted first at row 2
+            self.assertEqual(ws4.cell(row=2, column=6).value, "THIP EBO - 75-11")
+            self.assertEqual(ws4.cell(row=2, column=7).value, 6)
+            self.assertEqual(ws4.cell(row=2, column=9).value, 162)
 
 
 if __name__ == "__main__":
