@@ -108,8 +108,9 @@ def _post_with_retry(
 def send_telegram_messages(
     bot_token: str,
     chat_ids: list[str],
-    messages: list[str],
+    messages: list[str | dict[str, Any]],
     *,
+    parse_mode: str | None = None,
     disable_web_page_preview: bool = True,
     delay_between_messages: float = 0.5,
     max_retries: int = 2,
@@ -118,26 +119,38 @@ def send_telegram_messages(
 ) -> int:
     clean_token = bot_token.strip()
     clean_chats = [cid.strip() for cid in chat_ids if cid.strip()]
-    clean_msgs = [m for m in messages if m and m.strip()]
+
+    normalized_msgs: list[tuple[str, str | None]] = []
+    for item in messages:
+        if isinstance(item, dict):
+            msg_text = str(item.get("text") or "")
+            msg_mode = item.get("parse_mode", parse_mode)
+        else:
+            msg_text = str(item or "")
+            msg_mode = parse_mode
+        if msg_text.strip():
+            normalized_msgs.append((msg_text, str(msg_mode).strip() if msg_mode else None))
 
     if not clean_token:
         raise ValueError("Konfigurasi TELEGRAM_BOT_TOKEN kosong.")
     if not clean_chats:
         raise ValueError("Konfigurasi TELEGRAM_CHAT_ID kosong.")
-    if not clean_msgs:
+    if not normalized_msgs:
         return 0
 
     url = f"{TELEGRAM_API_BASE}/bot{clean_token}/sendMessage"
-    total_ops = len(clean_chats) * len(clean_msgs)
+    total_ops = len(clean_chats) * len(normalized_msgs)
     sent_count = 0
 
     for chat_id in clean_chats:
-        for msg in clean_msgs:
-            payload = {
+        for msg_text, msg_mode in normalized_msgs:
+            payload: dict[str, Any] = {
                 "chat_id": chat_id,
-                "text": msg,
+                "text": msg_text,
                 "disable_web_page_preview": disable_web_page_preview,
             }
+            if msg_mode:
+                payload["parse_mode"] = msg_mode
             _post_with_retry(
                 url,
                 clean_token,

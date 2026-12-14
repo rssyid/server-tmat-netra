@@ -31,6 +31,7 @@ from src.parser import (
 from src.report_builder import (
     TELEGRAM_MAX_CAPTION_LEN,
     TELEGRAM_MAX_MESSAGE_LEN,
+    TELEGRAM_PT_COPY_BOX_MAX_LEN,
     build_database_snapshot_payload,
     build_email_html,
     build_error_html,
@@ -43,6 +44,8 @@ from src.report_builder import (
     build_telegram_pt_messages,
     build_telegram_summary_message,
     build_telegram_unknown_pt_message,
+    format_telegram_copy_box_html,
+    format_telegram_summary_html,
     sanitize_windows_subject,
 )
 from src.sheets_client import push_snapshot_to_sheets
@@ -560,13 +563,17 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         self.assertIn("Kembali aktif: BAS A07.", summary_msg)
         self.assertNotIn("\u2014", summary_msg)
 
+        summary_html = format_telegram_summary_html(summary_msg)
+        self.assertIn("<b>Ringkasan TMAT semua PT</b>", summary_html)
+
         pt_msgs = build_telegram_pt_messages(check_dt, rows, highlights)
         self.assertEqual([item["pt"] for item in pt_msgs], ["THIP", "PLD"])
 
         thip_msg = pt_msgs[0]["text"]
-        self.assertIn("Pantauan TMAT PT THIP", thip_msg)
-        self.assertIn("EBO Blok 75-11", thip_msg)
-        self.assertIn("TAY Blok 28", thip_msg)
+        self.assertIn("*Pantauan TMAT PT THIP*", thip_msg)
+        self.assertIn("*2 alat perlu dicek (1 tidak kirim, 1 terlambat).*", thip_msg)
+        self.assertIn("*EBO Blok 75-11*", thip_msg)
+        self.assertIn("*TAY Blok 28*", thip_msg)
         self.assertIn("Tidak kirim", thip_msg)
         self.assertIn("Terlambat", thip_msg)
         self.assertIn("Data terakhir:", thip_msg)
@@ -577,9 +584,16 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         self.assertNotIn("BAS", thip_msg)
         self.assertNotIn("\u2014", thip_msg)
 
+        copy_box_html = format_telegram_copy_box_html("THIP", thip_msg + " <uji & cek>")
+        self.assertIn("<b>PT THIP</b> (ketuk Salin lalu tempel ke WhatsApp)", copy_box_html)
+        self.assertIn('<pre><code class="language-WhatsApp">', copy_box_html)
+        self.assertIn("&lt;uji &amp; cek&gt;", copy_box_html)
+        self.assertIn("*Pantauan TMAT PT THIP*", copy_box_html)
+
         pld_msg = pt_msgs[1]["text"]
-        self.assertIn("Pantauan TMAT PT PLD", pld_msg)
-        self.assertIn("PLDK Blok D28", pld_msg)
+        self.assertIn("*Pantauan TMAT PT PLD*", pld_msg)
+        self.assertIn("*1 alat tidak kirim.*", pld_msg)
+        self.assertIn("*PLDK Blok D28*", pld_msg)
         self.assertIn("Belum pernah kirim data", pld_msg)
         self.assertIn("Data terakhir: belum ada", pld_msg)
         self.assertNotIn("THIP", pld_msg)
@@ -604,8 +618,8 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         )
         self.assertEqual(len(bas_msgs), 1)
         self.assertEqual(bas_msgs[0]["pt"], "BAS")
-        self.assertIn("Pantauan TMAT PT BAS", bas_msgs[0]["text"])
-        self.assertIn("Semua 1 alat aktif mengirim data.", bas_msgs[0]["text"])
+        self.assertIn("*Pantauan TMAT PT BAS*", bas_msgs[0]["text"])
+        self.assertIn("*Semua 1 alat aktif mengirim data.*", bas_msgs[0]["text"])
         self.assertIn("saat ini", bas_msgs[0]["text"])
         self.assertNotIn("var-station=", bas_msgs[0]["text"])
         self.assertNotIn("\u2014", bas_msgs[0]["text"])
@@ -637,7 +651,10 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         ]
         rows = build_report_rows(check_dt, many_readings)
         msg = build_telegram_pt_message(check_dt, "THIP", rows, [])
-        self.assertLessEqual(len(msg), TELEGRAM_MAX_MESSAGE_LEN)
+        self.assertLessEqual(len(msg), TELEGRAM_PT_COPY_BOX_MAX_LEN)
+        self.assertLessEqual(
+            len(format_telegram_copy_box_html("THIP", msg)), TELEGRAM_MAX_MESSAGE_LEN
+        )
         self.assertIn("alat lainnya. Lihat rincian lengkap pada file Excel terlampir.", msg)
         self.assertIn("Total PT THIP: 0 dari 45 alat aktif.", msg)
         self.assertNotIn("\u2014", msg)
@@ -703,6 +720,19 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertNotIn("parse_mode", calls[1]["json"])
         self.assertTrue(calls[1]["json"]["disable_web_page_preview"])
+
+        calls.clear()
+        with patch("src.telegram_sender.requests.post", side_effect=fake_post):
+            html_count = send_telegram_messages(
+                bot_token=secret_token,
+                chat_ids=["111"],
+                messages=[{"text": "<b>Judul</b>", "parse_mode": "HTML"}],
+                delay_between_messages=0,
+                max_retries=2,
+                retry_delay=0,
+            )
+        self.assertEqual(html_count, 1)
+        self.assertEqual(calls[1]["json"]["parse_mode"], "HTML")
 
         # sendDocument retry keeps file bytes intact
         calls.clear()
@@ -777,9 +807,11 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertEqual(summary["filter_pt"], "THIP")
             mock_smtp.assert_not_called()
             mock_tg_doc.assert_not_called()
-            sent_texts = mock_tg_msg.call_args.kwargs["messages"]
-            self.assertEqual(len(sent_texts), 1)
-            self.assertIn("PT THIP", sent_texts[0])
+            sent_payloads = mock_tg_msg.call_args.kwargs["messages"]
+            self.assertEqual(len(sent_payloads), 1)
+            self.assertEqual(sent_payloads[0]["parse_mode"], "HTML")
+            self.assertIn('<pre><code class="language-WhatsApp">', sent_payloads[0]["text"])
+            self.assertIn("*Pantauan TMAT PT THIP*", sent_payloads[0]["text"])
             self.assertFalse((root / "state" / "last_run_state.json").exists())
 
         # Independent delivery: SMTP failure still attempts Telegram and writes summary.json
@@ -859,7 +891,8 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
         pts = {item["pt"]: item for item in payload["pt_messages"]}
         # Includes both problem PTs (THIP, PLD) and healthy PT (BAS)
         self.assertEqual(set(pts.keys()), {"THIP", "PLD", "BAS"})
-        self.assertIn("Semua 1 alat aktif mengirim data.", pts["BAS"]["message_text"])
+        self.assertIn("*Semua 1 alat aktif mengirim data.*", pts["BAS"]["message_text"])
+        self.assertNotIn("<pre>", pts["BAS"]["message_text"])
         self.assertNotIn("var-station=", pts["BAS"]["message_text"])
         serialized = json.dumps(payload, ensure_ascii=False)
         self.assertNotIn("\u2014", serialized)

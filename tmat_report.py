@@ -28,6 +28,8 @@ from src.report_builder import (
     build_telegram_pt_messages,
     build_telegram_summary_message,
     build_telegram_unknown_pt_message,
+    format_telegram_copy_box_html,
+    format_telegram_summary_html,
 )
 from src.sheets_client import (
     _sanitize_secret as _sanitize_sheets_secret,
@@ -420,11 +422,34 @@ def _run_report_impl(
             )
         else:
             try:
-                msg_texts = [rec["text"] for rec in tg_records if rec.get("text")]
+                msg_payloads: list[dict[str, str | None]] = []
+                for rec in tg_records:
+                    raw_text = rec.get("text")
+                    if not raw_text:
+                        continue
+                    if rec.get("kind") == "pt" and rec.get("pt"):
+                        msg_payloads.append(
+                            {
+                                "text": format_telegram_copy_box_html(
+                                    str(rec["pt"]), raw_text
+                                ),
+                                "parse_mode": "HTML",
+                            }
+                        )
+                    elif rec.get("kind") == "summary":
+                        msg_payloads.append(
+                            {
+                                "text": format_telegram_summary_html(raw_text),
+                                "parse_mode": "HTML",
+                            }
+                        )
+                    else:
+                        msg_payloads.append({"text": raw_text, "parse_mode": None})
+
                 sent_msgs = send_telegram_messages(
                     bot_token=bot_token,
                     chat_ids=chat_ids,
-                    messages=msg_texts,
+                    messages=msg_payloads,
                 )
                 doc_sent = False
                 if (

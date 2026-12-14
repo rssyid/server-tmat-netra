@@ -745,6 +745,7 @@ def build_excel_report(
 
 TELEGRAM_MAX_MESSAGE_LEN = 4096
 TELEGRAM_MAX_CAPTION_LEN = 1024
+TELEGRAM_PT_COPY_BOX_MAX_LEN = 3900
 
 
 def _plain_change_tag(change_label: str) -> str:
@@ -794,7 +795,7 @@ def _format_telegram_problem_item(
         )
         detail_line = f"Data terakhir: {last_str}{tmat_part}"
 
-    return f"{index}. {block_label}\n   {status_line}\n   {detail_line}"
+    return f"{index}. *{block_label}*\n   {status_line}\n   {detail_line}"
 
 
 def _group_rows_by_pt(rows: list[StationReportRow]) -> list[dict[str, Any]]:
@@ -925,7 +926,7 @@ def build_telegram_pt_message(
     off_pt = sum(1 for r in pt_rows if r.status == STATUS_OFFLINE)
     problems = get_problem_rows(pt_rows)
 
-    header = f"Pantauan TMAT PT {pt}\n{checked_str}"
+    header = f"*Pantauan TMAT PT {pt}*\n{checked_str}"
 
     recovered_line = ""
     if recovered_for_pt:
@@ -936,23 +937,23 @@ def build_telegram_pt_message(
         waktu_teks = "saat ini" if is_on_demand else "hari ini"
         parts = [
             header,
-            f"Semua {total_pt} alat aktif mengirim data. Tidak ada blok yang perlu dicek {waktu_teks}.",
+            f"*Semua {total_pt} alat aktif mengirim data.* Tidak ada blok yang perlu dicek {waktu_teks}.",
         ]
         if recovered_line:
             parts.append(recovered_line)
-        return "\n\n".join(parts)[:TELEGRAM_MAX_MESSAGE_LEN]
+        return "\n\n".join(parts)[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
 
     if off_pt > 0 and late_pt == 0:
         intro_block = (
-            f"{off_pt} alat tidak kirim. Mohon cek baterai, panel surya, atau sinyal di blok berikut:"
+            f"*{off_pt} alat tidak kirim.* Mohon cek baterai, panel surya, atau sinyal di blok berikut:"
         )
     elif late_pt > 0 and off_pt == 0:
         intro_block = (
-            f"{late_pt} alat terlambat kirim. Mohon pantau atau cek sinyal di blok berikut:"
+            f"*{late_pt} alat terlambat kirim.* Mohon pantau atau cek sinyal di blok berikut:"
         )
     else:
         intro_block = (
-            f"{len(problems)} alat perlu dicek ({off_pt} tidak kirim, {late_pt} terlambat). "
+            f"*{len(problems)} alat perlu dicek ({off_pt} tidak kirim, {late_pt} terlambat).* "
             "Mohon cek baterai, panel surya, atau sinyal di blok berikut:"
         )
 
@@ -968,10 +969,10 @@ def build_telegram_pt_message(
     ]
 
     full_text = "\n\n".join([header, intro_block, "\n\n".join(items), footer])
-    if len(full_text) <= TELEGRAM_MAX_MESSAGE_LEN:
+    if len(full_text) <= TELEGRAM_PT_COPY_BOX_MAX_LEN:
         return full_text
 
-    # Fit as many items as possible under Telegram's 4096-char limit without losing footer.
+    # Fit as many items as possible under copy-box limit so HTML wrapper stays under 4096 chars.
     kept_items: list[str] = []
     for idx, item in enumerate(items):
         remaining_after_this = len(items) - (idx + 1)
@@ -984,7 +985,7 @@ def build_telegram_pt_message(
         if reserve_notice:
             candidate_blocks.append(reserve_notice)
         candidate_blocks.append(footer)
-        if len("\n\n".join(candidate_blocks)) > TELEGRAM_MAX_MESSAGE_LEN:
+        if len("\n\n".join(candidate_blocks)) > TELEGRAM_PT_COPY_BOX_MAX_LEN:
             break
         kept_items.append(item)
 
@@ -999,7 +1000,7 @@ def build_telegram_pt_message(
                 footer,
             ]
         )
-        return truncated[:TELEGRAM_MAX_MESSAGE_LEN]
+        return truncated[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
 
     final_blocks = [header, intro_block, "\n\n".join(kept_items)]
     if remaining > 0:
@@ -1007,7 +1008,7 @@ def build_telegram_pt_message(
             f"... dan {remaining} alat lainnya. Lihat rincian lengkap pada file Excel terlampir."
         )
     final_blocks.append(footer)
-    return "\n\n".join(final_blocks)[:TELEGRAM_MAX_MESSAGE_LEN]
+    return "\n\n".join(final_blocks)[:TELEGRAM_PT_COPY_BOX_MAX_LEN]
 
 
 def build_telegram_pt_messages(
@@ -1093,6 +1094,24 @@ def build_telegram_error_message(
         f"Catatan teknis: {short_err}\n"
         f"Dashboard Netra360: {dashboard_url}"
     )[:TELEGRAM_MAX_MESSAGE_LEN]
+
+
+def format_telegram_copy_box_html(pt_code: str, whatsapp_text: str) -> str:
+    safe_pt = html.escape(pt_code.strip(), quote=False)
+    safe_body = html.escape(whatsapp_text, quote=False)
+    return (
+        f"<b>PT {safe_pt}</b> (ketuk Salin lalu tempel ke WhatsApp)\n"
+        f'<pre><code class="language-WhatsApp">{safe_body}</code></pre>'
+    )
+
+
+def format_telegram_summary_html(summary_text: str) -> str:
+    lines = summary_text.split("\n", 1)
+    safe_title = html.escape(lines[0], quote=False)
+    if len(lines) == 1:
+        return f"<b>{safe_title}</b>"
+    safe_rest = html.escape(lines[1], quote=False)
+    return f"<b>{safe_title}</b>\n{safe_rest}"
 
 
 def build_telegram_document_caption(

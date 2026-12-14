@@ -502,7 +502,39 @@ function _callTelegramApi(method, payload) {
   }
 }
 
-function _sendTelegramMessage(chatId, text, replyMarkup) {
+function _escapeTelegramHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function _formatWhatsappCopyBoxHtml(ptCode, rawText) {
+  return (
+    '<b>PT ' +
+    _escapeTelegramHtml(ptCode) +
+    '</b> (ketuk Salin lalu tempel ke WhatsApp)\n' +
+    '<pre><code class="language-WhatsApp">' +
+    _escapeTelegramHtml(rawText) +
+    '</code></pre>'
+  );
+}
+
+function _formatSummaryHtml(rawText) {
+  const str = String(rawText || '');
+  const nlIdx = str.indexOf('\n');
+  if (nlIdx === -1) {
+    return '<b>' + _escapeTelegramHtml(str) + '</b>';
+  }
+  return (
+    '<b>' +
+    _escapeTelegramHtml(str.slice(0, nlIdx)) +
+    '</b>\n' +
+    _escapeTelegramHtml(str.slice(nlIdx + 1))
+  );
+}
+
+function _sendTelegramMessage(chatId, text, replyMarkup, parseMode) {
   const payload = {
     chat_id: chatId,
     text: text,
@@ -510,6 +542,9 @@ function _sendTelegramMessage(chatId, text, replyMarkup) {
   };
   if (replyMarkup) {
     payload.reply_markup = replyMarkup;
+  }
+  if (parseMode) {
+    payload.parse_mode = parseMode;
   }
   return _callTelegramApi('sendMessage', payload);
 }
@@ -675,7 +710,12 @@ function _replyInstantSummary(chatId) {
     );
     return;
   }
-  _sendTelegramMessage(chatId, dbMap.byKey.SUMMARY.messageText);
+  _sendTelegramMessage(
+    chatId,
+    _formatSummaryHtml(dbMap.byKey.SUMMARY.messageText),
+    null,
+    'HTML'
+  );
 }
 
 function _replyInstantPt(chatId, cleanPt) {
@@ -705,7 +745,12 @@ function _replyInstantPt(chatId, cleanPt) {
     return;
   }
 
-  _sendTelegramMessage(chatId, entry.messageText);
+  _sendTelegramMessage(
+    chatId,
+    _formatWhatsappCopyBoxHtml(cleanPt, entry.messageText),
+    null,
+    'HTML'
+  );
 }
 
 function _dispatchOnDemand(chatId, options) {
