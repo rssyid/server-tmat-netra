@@ -18,6 +18,21 @@ on:
         required: false
         default: false
         type: boolean
+      skip_telegram:
+        description: 'Lewati pengiriman pesan ke Telegram'
+        required: false
+        default: false
+        type: boolean
+      filter_pt:
+        description: 'Kode PT tertentu untuk laporan khusus Telegram (kosongkan untuk semua PT)'
+        required: false
+        default: ''
+        type: string
+      send_telegram_excel:
+        description: 'Sertakan lampiran Excel saat mengirim ke Telegram'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -52,7 +67,7 @@ jobs:
       - name: Pasang dependensi Python
         run: pip install -r requirements.txt
 
-      - name: Jalankan laporan TMAT dan kirim email via SMTP
+      - name: Jalankan laporan TMAT dan kirim email atau Telegram
         id: run_report
         env:
           NETRA_BASE_URL: ${{ secrets.NETRA_BASE_URL || 'https://datalab.netra360.id' }}
@@ -67,6 +82,9 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          INPUT_FILTER_PT: ${{ inputs.filter_pt }}
           ACTIVE_MAX_HOURS: '3'
           LATE_MAX_HOURS: '24'
           LOOKBACK_DAYS: '7'
@@ -75,17 +93,27 @@ jobs:
           SCHEDULE_TIME_LABEL: '06.15 WIB'
           EMAIL_MODE: 'smtp'
         run: |
-          EXTRA_FLAGS=""
+          set -o pipefail
+          ARGS=("--send-smtp" "--send-telegram")
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            EXTRA_FLAGS="$EXTRA_FLAGS --no-save-state"
+            ARGS+=("--no-save-state")
           fi
           if [ "${{ inputs.enforce_daily_guard }}" = "true" ]; then
-            EXTRA_FLAGS="$EXTRA_FLAGS --skip-if-sent-today"
+            ARGS+=("--skip-if-sent-today")
           fi
           if [ "${{ inputs.skip_email }}" = "true" ]; then
-            EXTRA_FLAGS="$EXTRA_FLAGS --skip-email"
+            ARGS+=("--skip-email")
           fi
-          python tmat_report.py --send-smtp $EXTRA_FLAGS | tee report_output.json
+          if [ "${{ inputs.skip_telegram }}" = "true" ]; then
+            ARGS+=("--skip-telegram")
+          fi
+          if [ "${{ inputs.send_telegram_excel }}" = "false" ]; then
+            ARGS+=("--no-telegram-excel")
+          fi
+          if [ -n "$INPUT_FILTER_PT" ]; then
+            ARGS+=("--filter-pt" "$INPUT_FILTER_PT")
+          fi
+          python tmat_report.py "${ARGS[@]}" | tee report_output.json
           STATUS=$(python -c "import json; print(json.load(open('report_output.json', encoding='utf-8'))['status'])")
           echo "report_status=$STATUS" >> "$GITHUB_OUTPUT"
 
@@ -99,7 +127,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Simpan state harian ke branch khusus state
-        if: ${{ success() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.skip_email != true && inputs.skip_email != 'true' && steps.run_report.outputs.report_status == 'ok' }}
+        if: ${{ success() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.skip_email != true && inputs.skip_email != 'true' && inputs.filter_pt == '' && steps.run_report.outputs.report_status == 'ok' }}
         run: |
           if [ ! -f state/last_run_state.json ]; then
             echo "File state/last_run_state.json tidak ditemukan; lewati update."

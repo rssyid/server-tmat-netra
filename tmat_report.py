@@ -22,9 +22,19 @@ from src.report_builder import (
     build_error_subject,
     build_excel_report,
     build_report_subject,
+    build_telegram_document_caption,
+    build_telegram_error_message,
+    build_telegram_pt_messages,
+    build_telegram_summary_message,
+    build_telegram_unknown_pt_message,
 )
 from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
+from src.telegram_sender import (
+    _sanitize_token,
+    send_telegram_document,
+    send_telegram_messages,
+)
 
 
 def _parse_csv_list(raw: str) -> list[str]:
@@ -58,6 +68,10 @@ def run_report(
     cc_override: str | None = None,
     skip_if_sent_today: bool = False,
     skip_email: bool = False,
+    send_telegram: bool = False,
+    skip_telegram: bool = False,
+    filter_pt: str | None = None,
+    send_telegram_excel: bool = True,
 ) -> dict:
     load_dotenv(env_path or (PROJECT_ROOT / ".env"), override=False)
 
@@ -70,6 +84,10 @@ def run_report(
             cc_override=cc_override,
             skip_if_sent_today=skip_if_sent_today,
             skip_email=skip_email,
+            send_telegram=send_telegram,
+            skip_telegram=skip_telegram,
+            filter_pt=filter_pt,
+            send_telegram_excel=send_telegram_excel,
         )
     finally:
         logging.getLogger().removeHandler(log_handler)
@@ -83,6 +101,10 @@ def _run_report_impl(
     cc_override: str | None = None,
     skip_if_sent_today: bool = False,
     skip_email: bool = False,
+    send_telegram: bool = False,
+    skip_telegram: bool = False,
+    filter_pt: str | None = None,
+    send_telegram_excel: bool = True,
 ) -> dict:
     logger = logging.getLogger("tmat_report")
 
@@ -106,6 +128,7 @@ def _run_report_impl(
     check_time_wib = datetime.now(WIB)
     date_slug = check_time_wib.strftime("%Y-%m-%d")
     state_path = PROJECT_ROOT / "state" / "last_run_state.json"
+    clean_filter_pt = (filter_pt or "").strip().upper() or None
 
     if skip_if_sent_today and was_sent_today(state_path, check_time_wib):
         logger.info(
@@ -117,12 +140,16 @@ def _run_report_impl(
             "reason": f"Laporan tanggal {date_slug} sudah terkirim sebelumnya.",
             "checked_at_wib": check_time_wib.isoformat(),
             "email_sent_via_smtp": False,
+            "telegram_sent": False,
         }
 
     report_dir = PROJECT_ROOT / "reports" / date_slug
     report_dir.mkdir(parents=True, exist_ok=True)
     rows_for_state = None
     checked_for_state = check_time_wib
+    tg_records: list[dict[str, str | None]] = []
+    tg_should_attach_excel = False
+    telegram_doc_caption = ""
 
     client = NetraClient(
         base_url=base_url,
@@ -164,6 +191,68 @@ def _run_report_impl(
         xlsx_path = report_dir / f"Laporan_TMAT_{date_slug}.xlsx"
         build_excel_report(xlsx_path, rows)
 
+        if clean_filter_pt:
+            pt_messages = build_telegram_pt_messages(
+                check_time_wib=checked_dt,
+                rows=rows,
+                highlights=highlights,
+                active_max_hours=active_max_hours,
+                base_url=base_url,
+                org_id=org_id,
+                filter_pt=clean_filter_pt,
+            )
+            if not pt_messages:
+                unknown_msg = build_telegram_unknown_pt_message(
+                    check_time_wib=checked_dt,
+                    requested_pt=clean_filter_pt,
+                    available_pts=sorted({r.pt for r in rows}),
+                )
+                tg_records = [{"kind": "unknown_pt", "pt": clean_filter_pt, "text": unknown_msg}]
+                tg_should_attach_excel = False
+            else:
+                tg_records = [
+                    {"kind": "pt", "pt": item["pt"], "text": item["text"]}
+                    for item in pt_messages
+                ]
+                tg_should_attach_excel = bool(send_telegram_excel)
+        else:
+            summary_msg = build_telegram_summary_message(
+                check_time_wib=checked_dt,
+                rows=rows,
+                highlights=highlights,
+                dashboard_url=dashboard_url,
+                active_max_hours=active_max_hours,
+            )
+            pt_messages = build_telegram_pt_messages(
+                check_time_wib=checked_dt,
+                rows=rows,
+                highlights=highlights,
+                active_max_hours=active_max_hours,
+                base_url=base_url,
+                org_id=org_id,
+            )
+            tg_records = [{"kind": "summary", "pt": None, "text": summary_msg}] + [
+                {"kind": "pt", "pt": item["pt"], "text": item["text"]}
+                for item in pt_messages
+            ]
+            tg_should_attach_excel = bool(send_telegram_excel)
+
+        telegram_doc_caption = build_telegram_document_caption(checked_dt, rows)
+
+        tg_json_path = report_dir / "telegram_messages.json"
+        tg_json_path.write_text(
+            json.dumps(tg_records, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        for rec in tg_records:
+            if rec["kind"] == "summary" and rec["text"]:
+                (report_dir / "telegram_summary.txt").write_text(rec["text"], encoding="utf-8")
+            elif rec["kind"] == "pt" and rec["pt"] and rec["text"]:
+                safe_pt = "".join(ch for ch in rec["pt"] if ch.isalnum() or ch in ("-", "_"))
+                if safe_pt:
+                    (report_dir / f"telegram_pt_{safe_pt}.txt").write_text(
+                        rec["text"], encoding="utf-8"
+                    )
+
         tidak_kirim_cnt = sum(1 for r in rows if r.status == STATUS_OFFLINE)
         counts = {
             "total": len(rows),
@@ -184,8 +273,15 @@ def _run_report_impl(
             "subject": subject,
             "html_path": str(html_path.resolve()),
             "xlsx_path": str(xlsx_path.resolve()),
+            "telegram_messages_path": str(tg_json_path.resolve()),
+            "filter_pt": clean_filter_pt,
             "counts": counts,
             "email_sent_via_smtp": False,
+            "email_error": None,
+            "telegram_sent": False,
+            "telegram_messages_sent": 0,
+            "telegram_document_sent": False,
+            "telegram_error": None,
             "error_message": None,
         }
         logger.info("Laporan sukses dibuat: %s", counts)
@@ -203,6 +299,20 @@ def _run_report_impl(
         html_path = report_dir / "error_body.html"
         html_path.write_text(error_html, encoding="utf-8")
 
+        error_tg = build_telegram_error_message(
+            check_time_wib=check_time_wib,
+            error_message=str(exc),
+            dashboard_url=dashboard_url,
+            max_retries=max_retries,
+            schedule_time_label=schedule_time_label,
+        )
+        (report_dir / "telegram_error.txt").write_text(error_tg, encoding="utf-8")
+        tg_records = [{"kind": "error", "pt": None, "text": error_tg}]
+        tg_json_path = report_dir / "telegram_messages.json"
+        tg_json_path.write_text(
+            json.dumps(tg_records, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
         summary = {
             "status": "error",
             "checked_at_wib": check_time_wib.isoformat(),
@@ -212,51 +322,117 @@ def _run_report_impl(
             "subject": subject,
             "html_path": str(html_path.resolve()),
             "xlsx_path": None,
+            "telegram_messages_path": str(tg_json_path.resolve()),
+            "filter_pt": clean_filter_pt,
             "counts": None,
             "email_sent_via_smtp": False,
+            "email_error": None,
+            "telegram_sent": False,
+            "telegram_messages_sent": 0,
+            "telegram_document_sent": False,
+            "telegram_error": None,
             "error_message": str(exc),
         }
 
     if email_mode == "smtp" and not skip_email:
-        if not report_to:
-            raise ValueError("REPORT_TO kosong; tidak dapat mengirim email via SMTP.")
-        if summary["status"] == "ok" and summary["counts"]:
-            c = summary["counts"]
-            plain_body = (
-                f"{summary['subject']}\n\n"
-                f"Dari {c['total']} alat terpantau: {c['aktif']} aktif, "
-                f"{c['terlambat']} terlambat, dan {c['tidak_kirim']} tidak kirim.\n"
-                f"Buka tampilan HTML email ini atau lampiran Excel 3 sheet untuk rincian lengkap.\n"
-                f"Dashboard Netra360: {dashboard_url}"
+        try:
+            if not report_to:
+                raise ValueError("REPORT_TO kosong; tidak dapat mengirim email via SMTP.")
+            if summary["status"] == "ok" and summary["counts"]:
+                c = summary["counts"]
+                plain_body = (
+                    f"{summary['subject']}\n\n"
+                    f"Dari {c['total']} alat terpantau: {c['aktif']} aktif, "
+                    f"{c['terlambat']} terlambat, dan {c['tidak_kirim']} tidak kirim.\n"
+                    f"Buka tampilan HTML email ini atau lampiran Excel 3 sheet untuk rincian lengkap.\n"
+                    f"Dashboard Netra360: {dashboard_url}"
+                )
+            else:
+                plain_body = (
+                    f"{summary['subject']}\n\n"
+                    f"Sistem gagal mengambil data TMAT Netra360 setelah {max_retries} percobaan.\n"
+                    f"Rincian: {summary['error_message']}\n"
+                    f"Buka manual: {dashboard_url}"
+                )
+            send_via_smtp(
+                host=os.getenv("SMTP_HOST", "smtp.gmail.com"),
+                port=int(os.getenv("SMTP_PORT", "587")),
+                user=os.getenv("SMTP_USER", ""),
+                password=os.getenv("SMTP_PASSWORD", ""),
+                sender=os.getenv("SMTP_FROM", ""),
+                to_addrs=report_to,
+                cc_addrs=report_cc,
+                subject=summary["subject"],
+                html_body=Path(summary["html_path"]).read_text(encoding="utf-8"),
+                attachment_path=Path(summary["xlsx_path"]) if summary["xlsx_path"] else None,
+                plain_body=plain_body,
+            )
+            summary["email_sent_via_smtp"] = True
+        except Exception as exc:
+            logger.exception("Pengiriman email SMTP gagal.")
+            summary["email_error"] = str(exc)
+
+    if send_telegram and not skip_telegram:
+        bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        chat_ids = _parse_csv_list(os.getenv("TELEGRAM_CHAT_ID", ""))
+        if not bot_token or not chat_ids:
+            logger.warning(
+                "TELEGRAM_BOT_TOKEN atau TELEGRAM_CHAT_ID belum diisi; pengiriman Telegram dilewati."
             )
         else:
-            plain_body = (
-                f"{summary['subject']}\n\n"
-                f"Sistem gagal mengambil data TMAT Netra360 setelah {max_retries} percobaan.\n"
-                f"Rincian: {summary['error_message']}\n"
-                f"Buka manual: {dashboard_url}"
-            )
-        send_via_smtp(
-            host=os.getenv("SMTP_HOST", "smtp.gmail.com"),
-            port=int(os.getenv("SMTP_PORT", "587")),
-            user=os.getenv("SMTP_USER", ""),
-            password=os.getenv("SMTP_PASSWORD", ""),
-            sender=os.getenv("SMTP_FROM", ""),
-            to_addrs=report_to,
-            cc_addrs=report_cc,
-            subject=summary["subject"],
-            html_body=Path(summary["html_path"]).read_text(encoding="utf-8"),
-            attachment_path=Path(summary["xlsx_path"]) if summary["xlsx_path"] else None,
-            plain_body=plain_body,
-        )
-        summary["email_sent_via_smtp"] = True
+            try:
+                msg_texts = [rec["text"] for rec in tg_records if rec.get("text")]
+                sent_msgs = send_telegram_messages(
+                    bot_token=bot_token,
+                    chat_ids=chat_ids,
+                    messages=msg_texts,
+                )
+                doc_sent = False
+                if (
+                    summary["status"] == "ok"
+                    and tg_should_attach_excel
+                    and summary["xlsx_path"]
+                ):
+                    sent_docs = send_telegram_document(
+                        bot_token=bot_token,
+                        chat_ids=chat_ids,
+                        file_path=Path(summary["xlsx_path"]),
+                        caption=telegram_doc_caption,
+                    )
+                    doc_sent = sent_docs > 0
+                summary["telegram_sent"] = sent_msgs > 0 or doc_sent
+                summary["telegram_messages_sent"] = sent_msgs
+                summary["telegram_document_sent"] = doc_sent
+            except Exception as exc:
+                safe_err = _sanitize_token(str(exc), bot_token)
+                logger.error("Pengiriman Telegram gagal: %s", safe_err)
+                summary["telegram_error"] = safe_err
 
-    if summary["status"] == "ok" and rows_for_state is not None and not no_save_state:
+    can_save_state = (
+        summary["status"] == "ok"
+        and rows_for_state is not None
+        and not no_save_state
+        and clean_filter_pt is None
+        and (
+            (not skip_email and summary["email_error"] is None)
+            or (skip_email and summary["telegram_error"] is None)
+        )
+    )
+    if can_save_state:
         save_current_state(rows_for_state, checked_for_state, state_path)
 
     summary_path = report_dir / "summary.json"
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     summary["summary_path"] = str(summary_path.resolve())
+
+    delivery_errors = []
+    if summary["email_error"]:
+        delivery_errors.append(f"Email: {summary['email_error']}")
+    if summary["telegram_error"]:
+        delivery_errors.append(f"Telegram: {summary['telegram_error']}")
+    if delivery_errors:
+        raise RuntimeError("Pengiriman laporan gagal: " + "; ".join(delivery_errors))
+
     return summary
 
 
@@ -268,6 +444,15 @@ def main() -> int:
     parser.add_argument("--cc", dest="cc_override", default=None)
     parser.add_argument("--skip-if-sent-today", action="store_true", dest="skip_if_sent_today")
     parser.add_argument("--skip-email", action="store_true", dest="skip_email")
+    parser.add_argument("--send-telegram", action="store_true", dest="send_telegram")
+    parser.add_argument("--skip-telegram", action="store_true", dest="skip_telegram")
+    parser.add_argument("--filter-pt", dest="filter_pt", default=None)
+    parser.add_argument(
+        "--no-telegram-excel",
+        action="store_false",
+        dest="send_telegram_excel",
+        default=True,
+    )
     args = parser.parse_args()
 
     summary = run_report(
@@ -277,6 +462,10 @@ def main() -> int:
         cc_override=args.cc_override,
         skip_if_sent_today=args.skip_if_sent_today,
         skip_email=args.skip_email,
+        send_telegram=args.send_telegram,
+        skip_telegram=args.skip_telegram,
+        filter_pt=args.filter_pt,
+        send_telegram_excel=args.send_telegram_excel,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

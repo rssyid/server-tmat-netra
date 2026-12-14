@@ -29,15 +29,24 @@ from src.parser import (
     parse_station_name,
 )
 from src.report_builder import (
+    TELEGRAM_MAX_CAPTION_LEN,
+    TELEGRAM_MAX_MESSAGE_LEN,
     build_email_html,
     build_error_html,
     build_error_subject,
     build_excel_report,
     build_report_subject,
+    build_telegram_document_caption,
+    build_telegram_error_message,
+    build_telegram_pt_message,
+    build_telegram_pt_messages,
+    build_telegram_summary_message,
+    build_telegram_unknown_pt_message,
     sanitize_windows_subject,
 )
 from src.smtp_sender import send_via_smtp
 from src.state_tracker import apply_daily_diff, save_current_state, was_sent_today
+from src.telegram_sender import send_telegram_document, send_telegram_messages
 import tmat_report
 
 ALL_57_STATIONS: list[tuple[str, str, tuple[str, str, str]]] = [
@@ -525,6 +534,306 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertEqual(summary["status"], "ok")
             self.assertFalse(summary["email_sent_via_smtp"])
             mock_smtp.assert_not_called()
+
+    def test_telegram_summary_and_per_pt_messages_plain_indonesian(self) -> None:
+        check_dt = datetime(2026, 12, 14, 6, 15, tzinfo=WIB)
+        readings = self._sample_readings(check_dt)
+        rows = build_report_rows(check_dt, readings)
+        bas_row = next(r for r in rows if r.pt == "BAS")
+        highlights = {
+            "newly_offline": [],
+            "newly_late": [],
+            "recovered": [bas_row],
+        }
+        dashboard_url = "https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19"
+
+        summary_msg = build_telegram_summary_message(
+            check_dt, rows, highlights, dashboard_url=dashboard_url, active_max_hours=3.0
+        )
+        self.assertIn("Pantauan TMAT pagi", summary_msg)
+        self.assertIn("14 Desember 2026 pukul 06.15 WIB", summary_msg)
+        self.assertIn("PT yang perlu dicek (2 PT):", summary_msg)
+        self.assertIn("THIP (Riau): 1 tidak kirim, 1 terlambat", summary_msg)
+        self.assertIn("PLD (Kalbar): 1 tidak kirim", summary_msg)
+        self.assertIn("Kembali aktif sejak kemarin (1 alat): BAS A07.", summary_msg)
+        self.assertNotIn("\u2014", summary_msg)
+
+        pt_msgs = build_telegram_pt_messages(check_dt, rows, highlights)
+        self.assertEqual([item["pt"] for item in pt_msgs], ["THIP", "PLD"])
+
+        thip_msg = pt_msgs[0]["text"]
+        self.assertIn("Pantauan TMAT pagi - PT THIP (Riau)", thip_msg)
+        self.assertIn("THIP · EBO · Blok 75-11", thip_msg)
+        self.assertIn("THIP · TAY · Blok 28", thip_msg)
+        self.assertIn("-36,6 cm", thip_msg)
+        self.assertIn("var-station=1003", thip_msg)
+        self.assertIn("Ringkasan PT THIP (2 alat): 0 aktif, 1 terlambat, 1 tidak kirim.", thip_msg)
+        self.assertNotIn("PLD", thip_msg)
+        self.assertNotIn("BAS", thip_msg)
+        self.assertNotIn("\u2014", thip_msg)
+
+        pld_msg = pt_msgs[1]["text"]
+        self.assertIn("Pantauan TMAT pagi - PT PLD (Kalbar)", pld_msg)
+        self.assertIn("belum ada data", pld_msg)
+        self.assertNotIn("THIP", pld_msg)
+        self.assertNotIn("\u2014", pld_msg)
+
+        # All healthy summary
+        healthy_rows = [bas_row]
+        healthy_summary = build_telegram_summary_message(
+            check_dt, healthy_rows, {"recovered": []}, dashboard_url=dashboard_url
+        )
+        self.assertIn("Semua 1 alat mengirim data.", healthy_summary)
+        self.assertNotIn("\u2014", healthy_summary)
+
+    def test_telegram_filter_pt_safe_and_unknown(self) -> None:
+        check_dt = datetime(2026, 12, 14, 10, 15, tzinfo=WIB)
+        rows = build_report_rows(check_dt, self._sample_readings(check_dt))
+        bas_msgs = build_telegram_pt_messages(
+            check_dt,
+            rows,
+            {"recovered": []},
+            filter_pt="bas",
+        )
+        self.assertEqual(len(bas_msgs), 1)
+        self.assertEqual(bas_msgs[0]["pt"], "BAS")
+        self.assertIn("Pantauan TMAT pagi - PT BAS (Kalbar)", bas_msgs[0]["text"])
+        self.assertIn("Semua 1 alat mengirim data.", bas_msgs[0]["text"])
+        self.assertIn("saat ini", bas_msgs[0]["text"])
+        self.assertNotIn("\u2014", bas_msgs[0]["text"])
+
+        unknown_msg = build_telegram_unknown_pt_message(
+            check_dt, "XYZ", ["BAS", "PLD", "THIP"]
+        )
+        self.assertIn('Kode PT "XYZ" belum ditemukan', unknown_msg)
+        self.assertIn("BAS, PLD, THIP", unknown_msg)
+        self.assertIn("/menu", unknown_msg)
+        self.assertNotIn("\u2014", unknown_msg)
+
+    def test_telegram_message_truncation_under_4096_and_caption_under_1024(self) -> None:
+        check_dt = datetime(2026, 12, 14, 6, 15, tzinfo=WIB)
+        many_readings = [
+            StationReading(
+                meta=StationMeta(
+                    f"THIP NAS - {i:02d}-01",
+                    f"867573071900{i:03d}",
+                    "Riau",
+                    "THIP",
+                    "THIP",
+                ),
+                last_timestamp_wib=check_dt - timedelta(days=3, hours=i),
+                last_value_cm=-30.0 - i,
+                source_window="7d",
+            )
+            for i in range(1, 36)
+        ]
+        rows = build_report_rows(check_dt, many_readings)
+        msg = build_telegram_pt_message(check_dt, "THIP", rows, [])
+        self.assertLessEqual(len(msg), TELEGRAM_MAX_MESSAGE_LEN)
+        self.assertIn("alat lainnya. Lihat rincian lengkap pada file Excel terlampir.", msg)
+        self.assertIn("Ringkasan PT THIP (35 alat):", msg)
+        self.assertNotIn("\u2014", msg)
+
+        caption = build_telegram_document_caption(check_dt, rows)
+        self.assertLessEqual(len(caption), TELEGRAM_MAX_CAPTION_LEN)
+        self.assertIn("Lampiran data TMAT 14 Desember 2026", caption)
+        self.assertNotIn("\u2014", caption)
+
+    def test_telegram_error_message_trauma_informed(self) -> None:
+        check_dt = datetime(2026, 12, 14, 6, 15, tzinfo=WIB)
+        err_msg = build_telegram_error_message(
+            check_time_wib=check_dt,
+            error_message="Timeout dari server Netra360 \u2014 coba lagi",
+            dashboard_url="https://datalab.netra360.id/d/tmat-kpn-multi/tmat-multi-view?orgId=19",
+            max_retries=3,
+            schedule_time_label="06.15 WIB",
+        )
+        self.assertIn("Pertama,", err_msg)
+        self.assertIn("Kedua,", err_msg)
+        self.assertIn("Ketiga,", err_msg)
+        self.assertIn("06.15 WIB", err_msg)
+        self.assertNotIn("\u2014", err_msg)
+
+    def test_telegram_sender_retry_multi_chat_and_token_redaction(self) -> None:
+        secret_token = "123456:ABCdefSecretTokenXYZ"
+
+        class FakeResponse:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = json.dumps(payload)
+
+            def json(self) -> dict:
+                return self._payload
+
+        calls: list[dict] = []
+
+        def fake_post(url, json=None, data=None, files=None, timeout=30):
+            file_bytes_len = len(files["document"][1]) if files else None
+            calls.append(
+                {
+                    "url": url,
+                    "json": json,
+                    "data": data,
+                    "file_bytes_len": file_bytes_len,
+                }
+            )
+            if len(calls) == 1:
+                return FakeResponse(500, {"ok": False, "description": "Internal error"})
+            return FakeResponse(200, {"ok": True, "result": {"message_id": len(calls)}})
+
+        with patch("src.telegram_sender.requests.post", side_effect=fake_post):
+            sent_count = send_telegram_messages(
+                bot_token=secret_token,
+                chat_ids=["111", "222"],
+                messages=["Pesan uji 1"],
+                delay_between_messages=0,
+                max_retries=2,
+                retry_delay=0,
+            )
+        self.assertEqual(sent_count, 2)
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("parse_mode", calls[1]["json"])
+        self.assertTrue(calls[1]["json"]["disable_web_page_preview"])
+
+        # sendDocument retry keeps file bytes intact
+        calls.clear()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx = Path(tmpdir) / "Laporan_TMAT_2026-12-14.xlsx"
+            xlsx.write_bytes(b"PK\x03\x04excel-bytes")
+            with patch("src.telegram_sender.requests.post", side_effect=fake_post):
+                doc_count = send_telegram_document(
+                    bot_token=secret_token,
+                    chat_ids=["111"],
+                    file_path=xlsx,
+                    caption="Lampiran uji",
+                    max_retries=2,
+                    retry_delay=0,
+                )
+        self.assertEqual(doc_count, 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["file_bytes_len"], calls[1]["file_bytes_len"])
+        self.assertGreater(calls[1]["file_bytes_len"], 0)
+
+        # Token must be redacted if an error occurs on 401
+        def fake_post_401(url, json=None, data=None, files=None, timeout=30):
+            return FakeResponse(401, {"ok": False, "description": f"Bad token {secret_token}"})
+
+        with patch("src.telegram_sender.requests.post", side_effect=fake_post_401):
+            with self.assertRaises(RuntimeError) as ctx:
+                send_telegram_messages(
+                    bot_token=secret_token,
+                    chat_ids=["111"],
+                    messages=["Tes"],
+                    delay_between_messages=0,
+                    max_retries=2,
+                    retry_delay=0,
+                )
+        self.assertNotIn(secret_token, str(ctx.exception))
+        self.assertIn("***", str(ctx.exception))
+
+    def test_run_report_telegram_filter_pt_and_independent_delivery(self) -> None:
+        check_dt = datetime(2026, 12, 14, 10, 15, tzinfo=WIB)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "tok-test", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+                patch("tmat_report.send_telegram_messages", return_value=1) as mock_tg_msg,
+                patch("tmat_report.send_telegram_document", return_value=1) as mock_tg_doc,
+            ):
+                summary = tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    skip_email=True,
+                    send_telegram=True,
+                    filter_pt="THIP",
+                    send_telegram_excel=False,
+                )
+            self.assertEqual(summary["status"], "ok")
+            self.assertFalse(summary["email_sent_via_smtp"])
+            self.assertTrue(summary["telegram_sent"])
+            self.assertEqual(summary["telegram_messages_sent"], 1)
+            self.assertFalse(summary["telegram_document_sent"])
+            self.assertEqual(summary["filter_pt"], "THIP")
+            mock_smtp.assert_not_called()
+            mock_tg_doc.assert_not_called()
+            sent_texts = mock_tg_msg.call_args.kwargs["messages"]
+            self.assertEqual(len(sent_texts), 1)
+            self.assertIn("PT THIP", sent_texts[0])
+            self.assertFalse((root / "state" / "last_run_state.json").exists())
+
+        # Independent delivery: SMTP failure still attempts Telegram and writes summary.json
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "tok-test", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp", side_effect=RuntimeError("SMTP down")),
+                patch("tmat_report.send_telegram_messages", return_value=3) as mock_tg_msg,
+                patch("tmat_report.send_telegram_document", return_value=1) as mock_tg_doc,
+            ):
+                with self.assertRaises(RuntimeError):
+                    tmat_report.run_report(
+                        force_smtp=True,
+                        to_override="test@example.com",
+                        send_telegram=True,
+                    )
+            mock_tg_msg.assert_called_once()
+            mock_tg_doc.assert_called_once()
+            saved_summary = json.loads(
+                (root / "reports" / "2026-12-14" / "summary.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(saved_summary["email_error"], "SMTP down")
+            self.assertTrue(saved_summary["telegram_sent"])
+            self.assertTrue(saved_summary["telegram_document_sent"])
+
+        # Missing Telegram token skips gracefully so daily email succeeds
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch.object(
+                    NetraClient,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""},
+                    clear=False,
+                ),
+                patch("tmat_report.send_via_smtp") as mock_smtp,
+            ):
+                summary = tmat_report.run_report(
+                    force_smtp=True,
+                    to_override="test@example.com",
+                    send_telegram=True,
+                )
+            self.assertTrue(summary["email_sent_via_smtp"])
+            self.assertFalse(summary["telegram_sent"])
+            self.assertIsNone(summary["telegram_error"])
+            mock_smtp.assert_called_once()
 
 
 if __name__ == "__main__":
