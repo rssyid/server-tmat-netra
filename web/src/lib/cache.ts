@@ -122,9 +122,10 @@ export async function getOrSetCache<T>(
   ttlSec: number,
   tags: string[],
   fetcher: () => Promise<T>,
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; shouldCache?: (value: T) => boolean }
 ): Promise<{ value: T; cached: boolean }> {
   const forceRefresh = options?.forceRefresh === true;
+  const shouldCache = options?.shouldCache;
   const runtimeCache = getVercelCacheIfAvailable();
 
   if (!forceRefresh) {
@@ -132,7 +133,10 @@ export async function getOrSetCache<T>(
       try {
         const hit = await runtimeCache.get(key);
         if (hit !== null && hit !== undefined) {
-          return { value: hit as T, cached: true };
+          const typedHit = hit as T;
+          if (!shouldCache || shouldCache(typedHit)) {
+            return { value: typedHit, cached: true };
+          }
         }
       } catch {
         // Fallback to in-memory cache if runtime cache read fails
@@ -140,13 +144,15 @@ export async function getOrSetCache<T>(
     }
 
     const memHit = getMemoryValue<T>(key);
-    if (memHit !== null) {
+    if (memHit !== null && (!shouldCache || shouldCache(memHit))) {
       return { value: memHit, cached: true };
     }
   }
 
   const fresh = await fetcher();
-  await setCacheValue(key, fresh, ttlSec, tags);
+  if (!shouldCache || shouldCache(fresh)) {
+    await setCacheValue(key, fresh, ttlSec, tags);
+  }
   return { value: fresh, cached: false };
 }
 

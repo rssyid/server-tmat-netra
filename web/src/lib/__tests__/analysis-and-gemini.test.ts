@@ -37,6 +37,7 @@ import {
 } from "../analysis";
 import { invalidateAllTmatCache, resetMemoryCacheForTests } from "../cache";
 import {
+  extractJsonPayload,
   generateOverviewAnalysis,
   generateStationAnalysis,
   sanitizePlainIndonesian,
@@ -365,10 +366,14 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       );
       expectNoEmDash(quotaRes.analysis);
 
-      // 2. Invalid / incomplete JSON response
-      generateContentMock.mockResolvedValueOnce({
-        text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci" }),
-      });
+      // 2. Invalid / incomplete JSON response on both primary and secondary fallback
+      generateContentMock
+        .mockResolvedValueOnce({
+          text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci" }),
+        })
+        .mockResolvedValueOnce({
+          text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci cadangan" }),
+        });
       const invalidJsonRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
@@ -408,7 +413,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         vi.useRealTimers();
       }
 
-      // 5. Gemini success defaults to gemini-flash-latest with MINIMAL thinkingConfig and maxOutputTokens 900
+      // 5. Gemini success defaults to gemini-flash-latest with MINIMAL thinkingConfig and maxOutputTokens 4096
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
           ringkasanUtama: "Semua alat aktif \u2014 ketersediaan 95 %.",
@@ -424,7 +429,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         expect.objectContaining({
           model: "gemini-flash-latest",
           config: expect.objectContaining({
-            maxOutputTokens: 900,
+            maxOutputTokens: 4096,
             thinkingConfig: { thinkingLevel: "MINIMAL" },
           }),
         })
@@ -581,5 +586,162 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     const second = await invalidateAllTmatCache();
     expect(second.ok).toBe(false);
     expect(second.cooldownRemainingSec).toBeGreaterThan(0);
+  });
+
+  it("extracts markdown-fenced JSON, falls back on candidate parts, handles invalid JSON fallback, retries thinkingBudget 0, and skips caching rule fallbacks", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevModel = process.env.GEMINI_MODEL;
+    process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
+    delete process.env.GEMINI_MODEL;
+
+    try {
+      const checkMs = new Date("2026-12-15T10:00:00+07:00").getTime();
+      const series = [makePoint("2026-12-15T09:00:00+07:00")];
+      const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
+      const overview = buildOverviewPayload([summary], checkMs);
+
+      // Helper unit check for fenced and prose-wrapped JSON
+      expect(
+        extractJsonPayload(
+          'Pengantar singkat:\n```json\n{"ringkasanUtama":"A","analisisHidrologi":"B"}\n```'
+        )
+      ).toEqual({ ringkasanUtama: "A", analisisHidrologi: "B" });
+
+      // 1. Candidate parts fallback (response.text empty, skips thought: true part) + fenced JSON
+      generateContentMock.mockResolvedValueOnce({
+        text: undefined,
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                { thought: true, text: "Internal thinking prose" },
+                {
+                  text: '```json\n{"ringkasanUtama":"Kondisi stabil di blok D28.","analisisHidrologi":"TMAT -25,0 cm masih aman.","catatanPerangkat":"GPS aktif 7 satelit.","langkahLapangan":["Pantau pintu air blok D28."]}\n```',
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const fencedRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(fencedRes.analysis.source).toBe("gemini");
+      expect(fencedRes.analysis.ringkasanUtama).toBe(
+        "Kondisi stabil di blok D28."
+      );
+
+      // 2. Empty/invalid primary output automatically falls back to gemini-flash-lite-latest
+      generateContentMock.mockReset();
+      generateContentMock
+        .mockResolvedValueOnce({
+          text: "",
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: { parts: [{ thought: true, text: "Hanya berpikir" }] },
+            },
+          ],
+          usageMetadata: { thoughtsTokenCount: 890, candidatesTokenCount: 0 },
+        })
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Cadangan flash-lite berhasil.",
+            analisisHidrologi: "TMAT -25,0 cm di zona ideal.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Pertahankan level pintu air."],
+          }),
+        });
+      const fallbackLiteRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ model: "gemini-flash-latest" })
+      );
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ model: "gemini-flash-lite-latest" })
+      );
+      expect(fallbackLiteRes.analysis.source).toBe("gemini");
+      expect(fallbackLiteRes.analysis.model).toBe("gemini-flash-lite-latest");
+
+      // 3. 400 thinking_level error retries { thinkingBudget: 0 } before undefined
+      generateContentMock.mockReset();
+      const thinkingErr = Object.assign(
+        new Error("400 Invalid argument: thinking_level is not supported"),
+        { status: 400 }
+      );
+      generateContentMock
+        .mockRejectedValueOnce(thinkingErr)
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Retry dengan thinkingBudget 0 sukses.",
+            analisisHidrologi: "TMAT -25,0 cm di zona ideal.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Pantau blok D28."],
+          }),
+        });
+      const thinkingRetryRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          config: expect.objectContaining({
+            thinkingConfig: { thinkingLevel: "MINIMAL" },
+          }),
+        })
+      );
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          config: expect.objectContaining({
+            thinkingConfig: { thinkingBudget: 0 },
+          }),
+        })
+      );
+      expect(thinkingRetryRes.analysis.source).toBe("gemini");
+
+      // 4. Rule fallback is NOT cached; subsequent non-forced call retries Gemini and caches gemini result
+      resetMemoryCacheForTests();
+      generateContentMock.mockReset();
+      generateContentMock
+        .mockResolvedValueOnce({ text: "" })
+        .mockResolvedValueOnce({ text: "" })
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Percobaan berikutnya sukses memakai AI.",
+            analisisHidrologi: "TMAT -25,0 cm berada di zona ideal.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Lanjutkan inspeksi rutin."],
+          }),
+        });
+
+      const firstRule = await generateOverviewAnalysis(overview);
+      expect(firstRule.analysis.source).toBe("rule");
+      expect(firstRule.cached).toBe(false);
+
+      const secondGemini = await generateOverviewAnalysis(overview);
+      expect(secondGemini.analysis.source).toBe("gemini");
+      expect(secondGemini.cached).toBe(false);
+
+      const thirdCached = await generateOverviewAnalysis(overview);
+      expect(thirdCached.analysis.source).toBe("gemini");
+      expect(thirdCached.cached).toBe(true);
+      expect(generateContentMock).toHaveBeenCalledTimes(3);
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.GEMINI_API_KEY = prevKey;
+      } else {
+        delete process.env.GEMINI_API_KEY;
+      }
+      if (prevModel !== undefined) {
+        process.env.GEMINI_MODEL = prevModel;
+      } else {
+        delete process.env.GEMINI_MODEL;
+      }
+    }
   });
 });

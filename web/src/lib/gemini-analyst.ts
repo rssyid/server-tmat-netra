@@ -25,6 +25,7 @@ const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 const SECONDARY_FALLBACK_MODEL = "gemini-flash-lite-latest";
 const PRIMARY_TIMEOUT_MS = 18_000;
 const SECONDARY_TIMEOUT_MS = 12_000;
+const MAX_OUTPUT_TOKENS = 4096;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
 
 const FALLBACK_REASON_MISSING_KEY = "API key Gemini belum diatur di server";
@@ -177,6 +178,131 @@ function sanitizeDeterministicResult(
   };
 }
 
+interface InvalidOutputMetadata {
+  finishReason: string | null;
+  rawLength: number;
+  thoughtsTokenCount: number | null;
+  candidatesTokenCount: number | null;
+  detail: string;
+}
+
+class GeminiInvalidOutputError extends Error {
+  readonly finishReason: string | null;
+  readonly rawLength: number;
+  readonly thoughtsTokenCount: number | null;
+  readonly candidatesTokenCount: number | null;
+  readonly detail: string;
+
+  constructor(detail: string, meta: Omit<InvalidOutputMetadata, "detail">) {
+    super(detail);
+    this.name = "GeminiInvalidOutputError";
+    this.finishReason = meta.finishReason;
+    this.rawLength = meta.rawLength;
+    this.thoughtsTokenCount = meta.thoughtsTokenCount;
+    this.candidatesTokenCount = meta.candidatesTokenCount;
+    this.detail = detail;
+  }
+}
+
+interface CandidatePartLike {
+  text?: unknown;
+  thought?: unknown;
+}
+
+interface GeminiResponseLike {
+  text?: unknown;
+  candidates?: Array<{
+    finishReason?: unknown;
+    content?: {
+      parts?: CandidatePartLike[];
+    };
+  }>;
+  usageMetadata?: {
+    thoughtsTokenCount?: unknown;
+    candidatesTokenCount?: unknown;
+  };
+}
+
+function extractRawTextFromResponse(response: GeminiResponseLike): string {
+  if (typeof response.text === "string" && response.text.trim().length > 0) {
+    return response.text.trim();
+  }
+
+  const parts = response.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) {
+    return "";
+  }
+
+  const collected = parts
+    .filter(
+      (part): part is CandidatePartLike & { text: string } =>
+        Boolean(part) &&
+        part.thought !== true &&
+        typeof part.text === "string" &&
+        part.text.trim().length > 0
+    )
+    .map((part) => part.text);
+
+  return collected.join("").trim();
+}
+
+/**
+ * Parses a JSON object from raw Gemini output, tolerating optional markdown code
+ * fences or surrounding prose around the outermost JSON object.
+ */
+export function extractJsonPayload(
+  rawText: string
+): Record<string, unknown> | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const candidates: string[] = [trimmed];
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    candidates.push(fenceMatch[1].trim());
+  }
+
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1).trim());
+  }
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return null;
+}
+
+function getThinkingConfigCandidates(
+  model: string
+): Array<ThinkingConfig | undefined> {
+  const primary = buildThinkingConfig(model);
+  if (!primary) {
+    return [undefined];
+  }
+  if (primary.thinkingLevel !== undefined) {
+    const budgetFallback: ThinkingConfig =
+      primary.thinkingLevel === ThinkingLevel.MINIMAL
+        ? { thinkingBudget: 0 }
+        : { thinkingBudget: 128 };
+    return [primary, budgetFallback, undefined];
+  }
+  return [primary, undefined];
+}
+
 function extractErrorDetails(error: unknown): {
   status?: number;
   message: string;
@@ -224,6 +350,13 @@ function isThinkingConfigError(error: unknown): boolean {
 }
 
 function isModelFallbackEligibleError(error: unknown): boolean {
+  if (
+    error instanceof GeminiInvalidOutputError ||
+    error instanceof SyntaxError
+  ) {
+    return true;
+  }
+
   const { status, message, name } = extractErrorDetails(error);
   if (status === 429 || status === 403 || status === 404) {
     return true;
@@ -242,7 +375,10 @@ function isModelFallbackEligibleError(error: unknown): boolean {
 }
 
 function classifyGeminiError(error: unknown): string {
-  if (error instanceof SyntaxError) {
+  if (
+    error instanceof GeminiInvalidOutputError ||
+    error instanceof SyntaxError
+  ) {
     return FALLBACK_REASON_INVALID_JSON;
   }
 
@@ -296,7 +432,7 @@ async function invokeGenerateContent(
         config: {
           systemInstruction: SYSTEM_INSTRUCTION,
           temperature: 0.2,
-          maxOutputTokens: 900,
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
           responseMimeType: "application/json",
           responseSchema: ANALYSIS_RESPONSE_SCHEMA,
           ...(thinkingConfig ? { thinkingConfig } : {}),
@@ -311,27 +447,53 @@ async function invokeGenerateContent(
       }),
     ]);
 
-    const rawText = response.text?.trim();
+    const responseLike = response as unknown as GeminiResponseLike;
+    const rawFinishReason = responseLike.candidates?.[0]?.finishReason;
+    const finishReason =
+      typeof rawFinishReason === "string" ? rawFinishReason : null;
+    const rawThoughts = responseLike.usageMetadata?.thoughtsTokenCount;
+    const thoughtsTokenCount =
+      typeof rawThoughts === "number" ? rawThoughts : null;
+    const rawCandidatesTokens = responseLike.usageMetadata?.candidatesTokenCount;
+    const candidatesTokenCount =
+      typeof rawCandidatesTokens === "number" ? rawCandidatesTokens : null;
+
+    const rawText = extractRawTextFromResponse(responseLike);
+    const meta = {
+      finishReason,
+      rawLength: rawText.length,
+      thoughtsTokenCount,
+      candidatesTokenCount,
+    };
+
     if (!rawText) {
-      return sanitizeDeterministicResult(fallback, FALLBACK_REASON_INVALID_JSON);
+      throw new GeminiInvalidOutputError("Empty text in Gemini response", meta);
     }
 
-    const parsed = JSON.parse(rawText) as {
+    const parsed = extractJsonPayload(rawText) as {
       ringkasanUtama?: unknown;
       analisisHidrologi?: unknown;
       catatanPerangkat?: unknown;
       langkahLapangan?: unknown;
     } | null;
 
+    if (!parsed) {
+      throw new GeminiInvalidOutputError(
+        "Failed to parse JSON in Gemini response",
+        meta
+      );
+    }
+
     if (
-      !parsed ||
-      typeof parsed !== "object" ||
       typeof parsed.ringkasanUtama !== "string" ||
       !parsed.ringkasanUtama.trim() ||
       typeof parsed.analisisHidrologi !== "string" ||
       !parsed.analisisHidrologi.trim()
     ) {
-      return sanitizeDeterministicResult(fallback, FALLBACK_REASON_INVALID_JSON);
+      throw new GeminiInvalidOutputError(
+        "Missing required fields in Gemini JSON",
+        meta
+      );
     }
 
     return sanitizeAnalysisResult(parsed, fallback, model);
@@ -355,39 +517,55 @@ async function requestGeminiModel(
   }
 
   const startedAt = Date.now();
-  const thinkingConfig = buildThinkingConfig(model);
-  try {
-    return await invokeGenerateContent(
-      ai,
-      model,
-      promptText,
-      fallback,
-      timeoutMs,
-      thinkingConfig
-    );
-  } catch (err) {
-    if (thinkingConfig && isThinkingConfigError(err)) {
-      const remainingMs = timeoutMs - (Date.now() - startedAt);
-      if (remainingMs > 1000) {
-        return await invokeGenerateContent(
-          ai,
-          model,
-          promptText,
-          fallback,
-          remainingMs,
-          undefined
-        );
-      }
+  const candidates = getThinkingConfigCandidates(model);
+  let lastError: unknown;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    if (i > 0 && remainingMs <= 1000) {
+      break;
     }
-    const { status, name } = extractErrorDetails(err);
-    console.warn("[gemini-analyst]", {
-      model,
-      elapsedMs: Date.now() - startedAt,
-      status: status ?? null,
-      errorName: name || "Error",
-    });
-    throw err;
+
+    try {
+      return await invokeGenerateContent(
+        ai,
+        model,
+        promptText,
+        fallback,
+        i === 0 ? timeoutMs : remainingMs,
+        candidates[i]
+      );
+    } catch (err) {
+      lastError = err;
+      const hasNextCandidate = i + 1 < candidates.length;
+      if (hasNextCandidate && isThinkingConfigError(err)) {
+        continue;
+      }
+      break;
+    }
   }
+
+  const { status, name } = extractErrorDetails(lastError);
+  const invalidMeta =
+    lastError instanceof GeminiInvalidOutputError
+      ? {
+          finishReason: lastError.finishReason,
+          rawLength: lastError.rawLength,
+          thoughtsTokenCount: lastError.thoughtsTokenCount,
+          candidatesTokenCount: lastError.candidatesTokenCount,
+          detail: lastError.detail,
+        }
+      : {};
+
+  console.warn("[gemini-analyst]", {
+    model,
+    elapsedMs: Date.now() - startedAt,
+    status: status ?? null,
+    errorName: name || "Error",
+    ...invalidMeta,
+  });
+
+  throw lastError;
 }
 
 async function callGeminiWithTimeout(
@@ -513,7 +691,10 @@ export async function generateOverviewAnalysis(
 
       return callGeminiWithTimeout(facts, fallback);
     },
-    options
+    {
+      ...options,
+      shouldCache: (result) => result.source === "gemini",
+    }
   );
 
   return { analysis: value, cached };
@@ -589,7 +770,10 @@ export async function generateStationAnalysis(
 
       return callGeminiWithTimeout(facts, fallback);
     },
-    options
+    {
+      ...options,
+      shouldCache: (result) => result.source === "gemini",
+    }
   );
 
   return { analysis: value, cached };
@@ -651,7 +835,10 @@ export async function generateCompareAnalysis(
 
       return callGeminiWithTimeout(facts, fallback);
     },
-    options
+    {
+      ...options,
+      shouldCache: (result) => result.source === "gemini",
+    }
   );
 
   return { analysis: value, cached };
