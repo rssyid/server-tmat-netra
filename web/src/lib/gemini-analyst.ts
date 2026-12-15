@@ -21,10 +21,14 @@ import type {
   TimeRange,
 } from "./types";
 
-const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
-const SECONDARY_FALLBACK_MODEL = "gemini-flash-lite-latest";
-const PRIMARY_TIMEOUT_MS = 18_000;
-const SECONDARY_TIMEOUT_MS = 12_000;
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-flash-lite-latest",
+] as const;
+const PER_MODEL_TIMEOUT_MS = 12_000;
+const TOTAL_GEMINI_BUDGET_MS = 34_000;
 const MAX_OUTPUT_TOKENS = 4096;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
 
@@ -33,6 +37,7 @@ const FALLBACK_REASON_TIMEOUT = "Waktu tunggu respons AI habis";
 const FALLBACK_REASON_QUOTA_OR_AUTH = "Batas kuota atau izin API Gemini tercapai";
 const FALLBACK_REASON_MODEL_NOT_FOUND =
   "Model AI Gemini tidak ditemukan atau belum tersedia";
+const FALLBACK_REASON_OVERLOADED = "Server AI Gemini sedang sibuk";
 const FALLBACK_REASON_INVALID_JSON = "Format jawaban AI tidak lengkap";
 const FALLBACK_REASON_CONNECTION = "Koneksi ke API Gemini gagal";
 
@@ -286,6 +291,19 @@ export function extractJsonPayload(
   return null;
 }
 
+function buildModelFallbackChain(primaryModel: string): string[] {
+  const seen = new Set<string>();
+  const chain: string[] = [];
+  for (const raw of [primaryModel, ...FALLBACK_MODELS]) {
+    const clean = raw.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      chain.push(clean);
+    }
+  }
+  return chain;
+}
+
 function getThinkingConfigCandidates(
   model: string
 ): Array<ThinkingConfig | undefined> {
@@ -358,7 +376,20 @@ function isModelFallbackEligibleError(error: unknown): boolean {
   }
 
   const { status, message, name } = extractErrorDetails(error);
-  if (status === 429 || status === 403 || status === 404) {
+  if (status === 401) {
+    return false;
+  }
+
+  if (
+    status === 429 ||
+    status === 403 ||
+    status === 404 ||
+    status === 408 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  ) {
     return true;
   }
 
@@ -369,7 +400,7 @@ function isModelFallbackEligibleError(error: unknown): boolean {
     return true;
   }
 
-  return /\b(429|403|404)\b|quota|rate[\s_-]?limit|resource[\s_-]?exhausted|permission(?:[\s_-]?denied)?|forbidden|not[\s_-]?found/i.test(
+  return /\b(429|403|404|408|500|502|503|504)\b|quota|rate[\s_-]?limit|resource[\s_-]?exhausted|permission(?:[\s_-]?denied)?|forbidden|not[\s_-]?found|unavailable|overloaded|high[\s_-]?demand|internal|bad[\s_-]?gateway|gateway[\s_-]?timeout|econnreset|fetch failed/i.test(
     message
   );
 }
@@ -389,6 +420,9 @@ function classifyGeminiError(error: unknown): string {
   if (status === 404) {
     return FALLBACK_REASON_MODEL_NOT_FOUND;
   }
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return FALLBACK_REASON_OVERLOADED;
+  }
 
   if (
     name === "AbortError" ||
@@ -407,6 +441,14 @@ function classifyGeminiError(error: unknown): string {
 
   if (/\b404\b|not[\s_-]?found/i.test(message)) {
     return FALLBACK_REASON_MODEL_NOT_FOUND;
+  }
+
+  if (
+    /\b(500|502|503|504)\b|unavailable|overloaded|high[\s_-]?demand|service[\s_-]?unavailable/i.test(
+      message
+    )
+  ) {
+    return FALLBACK_REASON_OVERLOADED;
   }
 
   return FALLBACK_REASON_CONNECTION;
@@ -585,40 +627,38 @@ async function callGeminiWithTimeout(
     factsPayload
   )}`;
 
-  try {
-    return await requestGeminiModel(
-      ai,
-      primaryModel,
-      promptText,
-      fallback,
-      PRIMARY_TIMEOUT_MS
-    );
-  } catch (primaryError) {
-    if (
-      primaryModel !== SECONDARY_FALLBACK_MODEL &&
-      isModelFallbackEligibleError(primaryError)
-    ) {
-      try {
-        return await requestGeminiModel(
-          ai,
-          SECONDARY_FALLBACK_MODEL,
-          promptText,
-          fallback,
-          SECONDARY_TIMEOUT_MS
-        );
-      } catch (secondaryError) {
-        return sanitizeDeterministicResult(
-          fallback,
-          classifyGeminiError(secondaryError)
-        );
-      }
+  const models = buildModelFallbackChain(primaryModel);
+  const startedAt = Date.now();
+  let lastError: unknown;
+
+  for (let i = 0; i < models.length; i += 1) {
+    const remainingBudget = TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+    if (i > 0 && remainingBudget < 2_000) {
+      break;
     }
 
-    return sanitizeDeterministicResult(
-      fallback,
-      classifyGeminiError(primaryError)
-    );
+    const attemptTimeoutMs = Math.min(PER_MODEL_TIMEOUT_MS, remainingBudget);
+    try {
+      return await requestGeminiModel(
+        ai,
+        models[i],
+        promptText,
+        fallback,
+        attemptTimeoutMs
+      );
+    } catch (err) {
+      lastError = err;
+      if (i + 1 < models.length && isModelFallbackEligibleError(err)) {
+        continue;
+      }
+      break;
+    }
   }
+
+  return sanitizeDeterministicResult(
+    fallback,
+    classifyGeminiError(lastError)
+  );
 }
 
 export async function generateOverviewAnalysis(

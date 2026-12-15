@@ -94,6 +94,7 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   const upgradeAbortRef = useRef<AbortController | null>(null);
+  const analysisReqIdRef = useRef<number>(0);
 
   useEffect(() => {
     if (cooldownSec <= 0) {
@@ -111,7 +112,17 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
       forceRefresh: boolean,
       signal?: AbortSignal
     ) => {
+      const reqId = ++analysisReqIdRef.current;
+      let activeSignal = signal;
+
       if (forceRefresh) {
+        if (upgradeAbortRef.current) {
+          upgradeAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        upgradeAbortRef.current = controller;
+        activeSignal = signal ?? controller.signal;
+        setIsUpgradingAnalysis(false);
         setIsRegeneratingAnalysis(true);
         setRegenerateFeedback(null);
       } else {
@@ -128,8 +139,11 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
             range: targetRange,
             forceRefresh,
           }),
-          signal,
+          signal: activeSignal,
         });
+        if (reqId !== analysisReqIdRef.current) {
+          return;
+        }
         if (!res.ok) {
           if (forceRefresh) {
             setRegenerateFeedback({
@@ -141,13 +155,16 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
           return;
         }
         const data = (await res.json()) as AnalysisResponse;
+        if (reqId !== analysisReqIdRef.current) {
+          return;
+        }
         if (data.ok && data.analysis) {
           setAnalysis(data.analysis);
           if (forceRefresh) {
             if (data.analysis.source === "gemini") {
               setRegenerateFeedback({
                 kind: "success",
-                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-flash-latest"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-2.5-flash"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
               });
             } else {
               setRegenerateFeedback({
@@ -164,7 +181,10 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
           });
         }
       } catch (err) {
-        if ((err as Error).name !== "AbortError") {
+        if (
+          reqId === analysisReqIdRef.current &&
+          (err as Error).name !== "AbortError"
+        ) {
           if (forceRefresh) {
             setRegenerateFeedback({
               kind: "error",
@@ -174,10 +194,12 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
           }
         }
       } finally {
-        if (forceRefresh) {
-          setIsRegeneratingAnalysis(false);
-        } else {
-          setIsUpgradingAnalysis(false);
+        if (reqId === analysisReqIdRef.current) {
+          if (forceRefresh) {
+            setIsRegeneratingAnalysis(false);
+          } else {
+            setIsUpgradingAnalysis(false);
+          }
         }
       }
     },
@@ -186,6 +208,7 @@ export function DeviceDetailClient({ imei }: DeviceDetailClientProps) {
 
   const loadStation = useCallback(
     async (targetRange: TimeRange) => {
+      analysisReqIdRef.current += 1;
       if (upgradeAbortRef.current) {
         upgradeAbortRef.current.abort();
       }

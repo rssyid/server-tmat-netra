@@ -366,7 +366,7 @@ export function CompareClient() {
             if (data.analysis.source === "gemini") {
               setRegenerateFeedback({
                 kind: "success",
-                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-flash-latest"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-2.5-flash"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
               });
             } else {
               setRegenerateFeedback({
@@ -1094,7 +1094,7 @@ export function CompareClient() {
                         }`}
                       >
                         {analysis.source === "gemini"
-                          ? `Dibuat oleh AI · ${analysis.model || "gemini-flash-latest"}`
+                          ? `Dibuat oleh AI · ${analysis.model || "gemini-2.5-flash"}`
                           : "Dibuat oleh aturan otomatis"}
                       </span>
                       {analysisLoading && (
