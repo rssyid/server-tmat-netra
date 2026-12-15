@@ -21,14 +21,18 @@ import type {
   TimeRange,
 } from "./types";
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest";
 const FALLBACK_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3-flash-preview",
 ] as const;
-const PER_MODEL_TIMEOUT_MS = 12_000;
+const PER_MODEL_TIMEOUT_MS = 10_000;
 const TOTAL_GEMINI_BUDGET_MS = 34_000;
+const OVERLOAD_RETRY_DELAY_MS = 600;
 const MAX_OUTPUT_TOKENS = 4096;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
 
@@ -53,6 +57,7 @@ ATURAN WAJIB BAHASA INDONESIA POLOS (EYD & RASA):
    - Waktu bertitik dengan WIB: "00.06 WIB" (bukan 00:06).
    - Desimal memakai koma: "-32,8 cm" atau "12,4 mm" (bukan titik desimal).
    - Persen menempel langsung ke angka: "66,8%" (tanpa spasi sebelum %).
+   - Tulis semua angka dan satuan memakai angka numerik (contoh: "-38,0 cm", "PP 57/2016"), jangan dieja dengan huruf.
 5. LARANGAN KERAS:
    - DILARANG memakai tanda pisah panjang (em dash U+2014 atau en dash U+2013) atau tanda hubung ganda ("--"). Gunakan koma, titik, atau kata "sampai".
    - DILARANG memakai singkatan Latin seperti "mis.", "dll.", "e.g.", "i.e.", atau "etc.". Tulis "misalnya" atau "dan lainnya".
@@ -630,6 +635,7 @@ async function callGeminiWithTimeout(
   const models = buildModelFallbackChain(primaryModel);
   const startedAt = Date.now();
   let lastError: unknown;
+  let sawOverloaded = false;
 
   for (let i = 0; i < models.length; i += 1) {
     const remainingBudget = TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
@@ -648,10 +654,35 @@ async function callGeminiWithTimeout(
       );
     } catch (err) {
       lastError = err;
+      if (classifyGeminiError(err) === FALLBACK_REASON_OVERLOADED) {
+        sawOverloaded = true;
+      }
       if (i + 1 < models.length && isModelFallbackEligibleError(err)) {
         continue;
       }
       break;
+    }
+  }
+
+  const remainingBeforeRetry =
+    TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+  if (sawOverloaded && remainingBeforeRetry >= 4_000 && models.length > 0) {
+    await new Promise((resolve) =>
+      setTimeout(resolve, OVERLOAD_RETRY_DELAY_MS)
+    );
+    const retryBudget = TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+    if (retryBudget >= 2_000) {
+      try {
+        return await requestGeminiModel(
+          ai,
+          models[0],
+          promptText,
+          fallback,
+          Math.min(PER_MODEL_TIMEOUT_MS, retryBudget)
+        );
+      } catch (retryErr) {
+        lastError = retryErr;
+      }
     }
   }
 

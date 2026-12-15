@@ -334,7 +334,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     }
   });
 
-  it("defaults to gemini-2.5-flash, sets model on success, and populates secret-safe fallbackReason on errors and timeout", async () => {
+  it("defaults to gemini-flash-lite-latest, sets model on success, and populates secret-safe fallbackReason on errors and timeout", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
     const prevModel = process.env.GEMINI_MODEL;
     process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
@@ -346,17 +346,10 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
       const overview = buildOverviewPayload([summary], checkMs);
 
-      // 1. Quota error across all 3 models (429) -> secret-safe quota reason
-      generateContentMock
-        .mockRejectedValueOnce(
-          new Error("429 quota exceeded for dummy-test-key-secret-value")
-        )
-        .mockRejectedValueOnce(
-          new Error("429 quota exceeded for dummy-test-key-secret-value")
-        )
-        .mockRejectedValueOnce(
-          new Error("429 quota exceeded for dummy-test-key-secret-value")
-        );
+      // 1. Quota error across all fallback models (429) -> secret-safe quota reason
+      generateContentMock.mockRejectedValue(
+        new Error("429 quota exceeded for dummy-test-key-secret-value")
+      );
       const quotaRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
@@ -369,17 +362,11 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       );
       expectNoEmDash(quotaRes.analysis);
 
-      // 2. Invalid / incomplete JSON response across all 3 models
-      generateContentMock
-        .mockResolvedValueOnce({
-          text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci" }),
-        })
-        .mockResolvedValueOnce({
-          text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci cadangan 1" }),
-        })
-        .mockResolvedValueOnce({
-          text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci cadangan 2" }),
-        });
+      // 2. Invalid / incomplete JSON response across all fallback models
+      generateContentMock.mockReset();
+      generateContentMock.mockResolvedValue({
+        text: JSON.stringify({ ringkasanUtama: "Hanya satu kunci" }),
+      });
       const invalidJsonRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
@@ -414,19 +401,18 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(connRes.analysis.fallbackReason).toBe("Koneksi ke API Gemini gagal");
       expectNoEmDash(connRes.analysis);
 
-      // 5. Timeout across all 3 models (12s + 12s + 10s within 34s budget)
+      // 5. Timeout across fallback models within 34s budget
+      generateContentMock.mockReset();
       vi.useFakeTimers();
       try {
-        generateContentMock
-          .mockImplementationOnce(() => new Promise(() => {}))
-          .mockImplementationOnce(() => new Promise(() => {}))
-          .mockImplementationOnce(() => new Promise(() => {}));
+        generateContentMock.mockImplementation(() => new Promise(() => {}));
         const pending = generateOverviewAnalysis(overview, {
           forceRefresh: true,
         });
-        await vi.advanceTimersByTimeAsync(12_000);
-        await vi.advanceTimersByTimeAsync(12_000);
         await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(4_000);
         const timeoutRes = await pending;
         expect(timeoutRes.analysis.source).toBe("rule");
         expect(timeoutRes.analysis.fallbackReason).toBe(
@@ -437,7 +423,8 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         vi.useRealTimers();
       }
 
-      // 6. Gemini success defaults to gemini-2.5-flash with thinkingBudget 0 and maxOutputTokens 4096
+      // 6. Gemini success defaults to gemini-flash-lite-latest with MINIMAL thinkingConfig and maxOutputTokens 4096
+      generateContentMock.mockReset();
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
           ringkasanUtama: "Semua alat aktif \u2014 ketersediaan 95 %.",
@@ -451,15 +438,15 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       });
       expect(generateContentMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          model: "gemini-2.5-flash",
+          model: "gemini-flash-lite-latest",
           config: expect.objectContaining({
             maxOutputTokens: 4096,
-            thinkingConfig: { thinkingBudget: 0 },
+            thinkingConfig: { thinkingLevel: "MINIMAL" },
           }),
         })
       );
       expect(okRes.analysis.source).toBe("gemini");
-      expect(okRes.analysis.model).toBe("gemini-2.5-flash");
+      expect(okRes.analysis.model).toBe("gemini-flash-lite-latest");
       expect(okRes.analysis.fallbackReason).toBeUndefined();
       expectNoEmDash(okRes.analysis);
       expect(okRes.analysis.ringkasanUtama).toContain("95%");
@@ -480,7 +467,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     }
   });
 
-  it("falls back across the 3-model chain on 503/429/timeout and returns overloaded reason when all fail with 503", async () => {
+  it("falls back across the 6-model active 2026 chain and retries once after brief delay on 503 overload", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
     const prevModel = process.env.GEMINI_MODEL;
     process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
@@ -492,20 +479,50 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
       const overview = buildOverviewPayload([summary], checkMs);
 
-      // 1. 503 on gemini-2.5-flash + 429 on gemini-2.5-flash-lite -> succeeds on gemini-flash-lite-latest
+      // 1. 503 on gemini-flash-lite-latest immediately fails over to gemini-3.5-flash-lite
       generateContentMock
         .mockRejectedValueOnce(
           Object.assign(new Error("503 Service Unavailable: high demand"), {
             status: 503,
           })
         )
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Semua alat aktif lewat gemini-3.5-flash-lite.",
+            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas aman.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Pantau blok A07 secara berkala."],
+          }),
+        });
+
+      const secondOkRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ model: "gemini-flash-lite-latest" })
+      );
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ model: "gemini-3.5-flash-lite" })
+      );
+      expect(secondOkRes.analysis.source).toBe("gemini");
+      expect(secondOkRes.analysis.model).toBe("gemini-3.5-flash-lite");
+      expectNoEmDash(secondOkRes.analysis);
+
+      // 2. 404 + 503 across early models fails over cleanly to gemini-3.1-flash-lite
+      generateContentMock.mockReset();
+      generateContentMock
         .mockRejectedValueOnce(
-          Object.assign(new Error("429 quota exceeded"), { status: 429 })
+          Object.assign(new Error("404 model not found"), { status: 404 })
+        )
+        .mockRejectedValueOnce(
+          Object.assign(new Error("503 overloaded"), { status: 503 })
         )
         .mockResolvedValueOnce({
           text: JSON.stringify({
-            ringkasanUtama: "Semua alat aktif lewat model cadangan ketiga.",
-            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas aman.",
+            ringkasanUtama: "Failover ke gemini-3.1-flash-lite berhasil.",
+            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas ideal.",
             catatanPerangkat: "GPS aktif 7 satelit.",
             langkahLapangan: ["Pantau blok A07 secara berkala."],
           }),
@@ -515,43 +532,73 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         forceRefresh: true,
       });
       expect(generateContentMock).toHaveBeenNthCalledWith(
-        1,
-        expect.objectContaining({ model: "gemini-2.5-flash" })
-      );
-      expect(generateContentMock).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({ model: "gemini-2.5-flash-lite" })
-      );
-      expect(generateContentMock).toHaveBeenNthCalledWith(
         3,
-        expect.objectContaining({ model: "gemini-flash-lite-latest" })
+        expect.objectContaining({ model: "gemini-3.1-flash-lite" })
       );
       expect(thirdOkRes.analysis.source).toBe("gemini");
-      expect(thirdOkRes.analysis.model).toBe("gemini-flash-lite-latest");
-      expect(thirdOkRes.analysis.fallbackReason).toBeUndefined();
+      expect(thirdOkRes.analysis.model).toBe("gemini-3.1-flash-lite");
       expectNoEmDash(thirdOkRes.analysis);
 
-      // 2. All 3 models return 503 -> rule fallback with overloaded reason
+      // 3. When all 6 models return 503, waits 600ms and retries models[0] once (succeeds if retry passes)
       generateContentMock.mockReset();
-      const err503 = Object.assign(new Error("503 Service Unavailable"), {
-        status: 503,
-      });
-      generateContentMock
-        .mockRejectedValueOnce(err503)
-        .mockRejectedValueOnce(err503)
-        .mockRejectedValueOnce(err503);
+      vi.useFakeTimers();
+      try {
+        const err503 = Object.assign(new Error("503 Service Unavailable"), {
+          status: 503,
+        });
+        for (let i = 0; i < 6; i += 1) {
+          generateContentMock.mockRejectedValueOnce(err503);
+        }
+        generateContentMock.mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Retry setelah jeda 503 berhasil.",
+            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas ideal.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Pantau blok A07 secara berkala."],
+          }),
+        });
 
-      const all503Res = await generateOverviewAnalysis(overview, {
-        forceRefresh: true,
-      });
-      expect(generateContentMock).toHaveBeenCalledTimes(3);
-      expect(all503Res.analysis.source).toBe("rule");
-      expect(all503Res.analysis.fallbackReason).toBe(
-        "Server AI Gemini sedang sibuk"
-      );
-      expectNoEmDash(all503Res.analysis);
+        const retryPromise = generateOverviewAnalysis(overview, {
+          forceRefresh: true,
+        });
+        await vi.advanceTimersByTimeAsync(700);
+        const retryOkRes = await retryPromise;
+        expect(generateContentMock).toHaveBeenCalledTimes(7);
+        expect(generateContentMock).toHaveBeenNthCalledWith(
+          7,
+          expect.objectContaining({ model: "gemini-flash-lite-latest" })
+        );
+        expect(retryOkRes.analysis.source).toBe("gemini");
+        expect(retryOkRes.analysis.model).toBe("gemini-flash-lite-latest");
+      } finally {
+        vi.useRealTimers();
+      }
 
-      // 3. Timeout on primary triggers secondary gemini-2.5-flash-lite with a fresh non-aborted signal
+      // 4. When all 6 models + retry return 503 -> rule fallback with overloaded reason
+      generateContentMock.mockReset();
+      vi.useFakeTimers();
+      try {
+        const err503 = Object.assign(new Error("503 Service Unavailable"), {
+          status: 503,
+        });
+        generateContentMock.mockRejectedValue(err503);
+
+        const all503Promise = generateOverviewAnalysis(overview, {
+          forceRefresh: true,
+        });
+        await vi.advanceTimersByTimeAsync(700);
+        const all503Res = await all503Promise;
+        expect(generateContentMock).toHaveBeenCalledTimes(7);
+        expect(all503Res.analysis.source).toBe("rule");
+        expect(all503Res.analysis.fallbackReason).toBe(
+          "Server AI Gemini sedang sibuk"
+        );
+        expectNoEmDash(all503Res.analysis);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // 5. Timeout on primary triggers secondary gemini-3.5-flash-lite with a fresh non-aborted signal
       generateContentMock.mockReset();
       vi.useFakeTimers();
       try {
@@ -572,55 +619,14 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         const timeoutFallbackPromise = generateOverviewAnalysis(overview, {
           forceRefresh: true,
         });
-        await vi.advanceTimersByTimeAsync(12_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         const timeoutFallbackRes = await timeoutFallbackPromise;
         expect(timeoutFallbackRes.analysis.source).toBe("gemini");
-        expect(timeoutFallbackRes.analysis.model).toBe("gemini-2.5-flash-lite");
+        expect(timeoutFallbackRes.analysis.model).toBe("gemini-3.5-flash-lite");
         expectNoEmDash(timeoutFallbackRes.analysis);
       } finally {
         vi.useRealTimers();
       }
-
-      // 4. Custom GEMINI_MODEL="gemini-flash-latest" tries MINIMAL first and falls back to gemini-2.5-flash
-      process.env.GEMINI_MODEL = "gemini-flash-latest";
-      generateContentMock.mockReset();
-      generateContentMock
-        .mockRejectedValueOnce(
-          Object.assign(new Error("429 quota exceeded on flash-latest"), {
-            status: 429,
-          })
-        )
-        .mockResolvedValueOnce({
-          text: JSON.stringify({
-            ringkasanUtama: "Fallback dari flash-latest ke 2.5 Flash sukses.",
-            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas ideal.",
-            catatanPerangkat: "GPS aktif 7 satelit.",
-            langkahLapangan: ["Pantau blok A07 secara berkala."],
-          }),
-        });
-      const customFallbackRes = await generateOverviewAnalysis(overview, {
-        forceRefresh: true,
-      });
-      expect(generateContentMock).toHaveBeenNthCalledWith(
-        1,
-        expect.objectContaining({
-          model: "gemini-flash-latest",
-          config: expect.objectContaining({
-            thinkingConfig: { thinkingLevel: "MINIMAL" },
-          }),
-        })
-      );
-      expect(generateContentMock).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-          model: "gemini-2.5-flash",
-          config: expect.objectContaining({
-            thinkingConfig: { thinkingBudget: 0 },
-          }),
-        })
-      );
-      expect(customFallbackRes.analysis.source).toBe("gemini");
-      expect(customFallbackRes.analysis.model).toBe("gemini-2.5-flash");
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;
@@ -689,7 +695,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         "Kondisi stabil di blok D28."
       );
 
-      // 2. Empty/invalid primary output automatically falls back to gemini-2.5-flash-lite
+      // 2. Empty/invalid primary output automatically falls back to gemini-3.5-flash-lite
       generateContentMock.mockReset();
       generateContentMock
         .mockResolvedValueOnce({
@@ -704,7 +710,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         })
         .mockResolvedValueOnce({
           text: JSON.stringify({
-            ringkasanUtama: "Cadangan 2.5 flash-lite berhasil.",
+            ringkasanUtama: "Cadangan 3.5 flash-lite berhasil.",
             analisisHidrologi: "TMAT -25,0 cm di zona ideal.",
             catatanPerangkat: "GPS aktif 7 satelit.",
             langkahLapangan: ["Pertahankan level pintu air."],
@@ -715,17 +721,16 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       });
       expect(generateContentMock).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ model: "gemini-2.5-flash" })
+        expect.objectContaining({ model: "gemini-flash-lite-latest" })
       );
       expect(generateContentMock).toHaveBeenNthCalledWith(
         2,
-        expect.objectContaining({ model: "gemini-2.5-flash-lite" })
+        expect.objectContaining({ model: "gemini-3.5-flash-lite" })
       );
       expect(fallbackLiteRes.analysis.source).toBe("gemini");
-      expect(fallbackLiteRes.analysis.model).toBe("gemini-2.5-flash-lite");
+      expect(fallbackLiteRes.analysis.model).toBe("gemini-3.5-flash-lite");
 
-      // 3. 400 thinking_level error on gemini-flash-latest retries { thinkingBudget: 0 } before undefined
-      process.env.GEMINI_MODEL = "gemini-flash-latest";
+      // 3. 400 thinking_level error retries { thinkingBudget: 0 } before undefined
       generateContentMock.mockReset();
       const thinkingErr = Object.assign(
         new Error("400 Invalid argument: thinking_level is not supported"),
@@ -747,7 +752,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(generateContentMock).toHaveBeenNthCalledWith(
         1,
         expect.objectContaining({
-          model: "gemini-flash-latest",
+          model: "gemini-flash-lite-latest",
           config: expect.objectContaining({
             thinkingConfig: { thinkingLevel: "MINIMAL" },
           }),
@@ -756,7 +761,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(generateContentMock).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({
-          model: "gemini-flash-latest",
+          model: "gemini-flash-lite-latest",
           config: expect.objectContaining({
             thinkingConfig: { thinkingBudget: 0 },
           }),
@@ -765,21 +770,19 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(thinkingRetryRes.analysis.source).toBe("gemini");
 
       // 4. Rule fallback is NOT cached; subsequent non-forced call retries Gemini and caches gemini result
-      delete process.env.GEMINI_MODEL;
       resetMemoryCacheForTests();
       generateContentMock.mockReset();
-      generateContentMock
-        .mockResolvedValueOnce({ text: "" })
-        .mockResolvedValueOnce({ text: "" })
-        .mockResolvedValueOnce({ text: "" })
-        .mockResolvedValueOnce({
-          text: JSON.stringify({
-            ringkasanUtama: "Percobaan berikutnya sukses memakai AI.",
-            analisisHidrologi: "TMAT -25,0 cm berada di zona ideal.",
-            catatanPerangkat: "GPS aktif 7 satelit.",
-            langkahLapangan: ["Lanjutkan inspeksi rutin."],
-          }),
-        });
+      for (let i = 0; i < 6; i += 1) {
+        generateContentMock.mockResolvedValueOnce({ text: "" });
+      }
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          ringkasanUtama: "Percobaan berikutnya sukses memakai AI.",
+          analisisHidrologi: "TMAT -25,0 cm berada di zona ideal.",
+          catatanPerangkat: "GPS aktif 7 satelit.",
+          langkahLapangan: ["Lanjutkan inspeksi rutin."],
+        }),
+      });
 
       const firstRule = await generateOverviewAnalysis(overview);
       expect(firstRule.analysis.source).toBe("rule");
@@ -792,7 +795,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const thirdCached = await generateOverviewAnalysis(overview);
       expect(thirdCached.analysis.source).toBe("gemini");
       expect(thirdCached.cached).toBe(true);
-      expect(generateContentMock).toHaveBeenCalledTimes(4);
+      expect(generateContentMock).toHaveBeenCalledTimes(7);
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;

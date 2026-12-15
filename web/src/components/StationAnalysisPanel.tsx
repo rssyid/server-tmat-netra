@@ -119,7 +119,7 @@ export function StationAnalysisPanel({
                 }`}
               >
                 {isGemini
-                  ? `Dibuat oleh AI · ${analysis.model || "gemini-2.5-flash"}`
+                  ? `Dibuat oleh AI · ${analysis.model || "gemini-flash-lite-latest"}`
                   : "Dibuat oleh aturan otomatis"}
               </span>
               {isUpgrading && (
