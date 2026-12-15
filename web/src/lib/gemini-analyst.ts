@@ -21,13 +21,16 @@ import type {
   TimeRange,
 } from "./types";
 
-const DEFAULT_GEMINI_MODEL = "gemini-4-neon";
+const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
+const SECONDARY_FALLBACK_MODEL = "gemini-flash-lite-latest";
 const GEMINI_TIMEOUT_MS = 25_000;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
 
 const FALLBACK_REASON_MISSING_KEY = "API key Gemini belum diatur di server";
 const FALLBACK_REASON_TIMEOUT = "Waktu tunggu respons AI melewati 25 detik";
 const FALLBACK_REASON_QUOTA_OR_AUTH = "Batas kuota atau izin API Gemini tercapai";
+const FALLBACK_REASON_MODEL_NOT_FOUND =
+  "Model AI Gemini tidak ditemukan atau belum tersedia";
 const FALLBACK_REASON_INVALID_JSON = "Format jawaban AI tidak lengkap";
 const FALLBACK_REASON_CONNECTION = "Koneksi ke API Gemini gagal";
 
@@ -173,19 +176,16 @@ function sanitizeDeterministicResult(
   };
 }
 
-function classifyGeminiError(error: unknown): string {
-  if (error instanceof SyntaxError) {
-    return FALLBACK_REASON_INVALID_JSON;
-  }
-
-  const status =
+function extractErrorDetails(error: unknown): {
+  status?: number;
+  message: string;
+  name: string;
+} {
+  const rawStatus =
     error && typeof error === "object" && "status" in error
       ? (error as { status?: unknown }).status
       : undefined;
-  if (status === 429 || status === 401 || status === 403) {
-    return FALLBACK_REASON_QUOTA_OR_AUTH;
-  }
-
+  const status = typeof rawStatus === "number" ? rawStatus : undefined;
   const message =
     error instanceof Error
       ? error.message
@@ -193,6 +193,32 @@ function classifyGeminiError(error: unknown): string {
         ? error
         : "";
   const name = error instanceof Error ? error.name : "";
+  return { status, message, name };
+}
+
+function isModelFallbackEligibleError(error: unknown): boolean {
+  const { status, message } = extractErrorDetails(error);
+  if (status === 429 || status === 403 || status === 404) {
+    return true;
+  }
+
+  return /\b(429|403|404)\b|quota|rate[\s_-]?limit|resource[\s_-]?exhausted|permission(?:[\s_-]?denied)?|forbidden|not[\s_-]?found/i.test(
+    message
+  );
+}
+
+function classifyGeminiError(error: unknown): string {
+  if (error instanceof SyntaxError) {
+    return FALLBACK_REASON_INVALID_JSON;
+  }
+
+  const { status, message, name } = extractErrorDetails(error);
+  if (status === 429 || status === 401 || status === 403) {
+    return FALLBACK_REASON_QUOTA_OR_AUTH;
+  }
+  if (status === 404) {
+    return FALLBACK_REASON_MODEL_NOT_FOUND;
+  }
 
   if (
     name === "AbortError" ||
@@ -209,30 +235,27 @@ function classifyGeminiError(error: unknown): string {
     return FALLBACK_REASON_QUOTA_OR_AUTH;
   }
 
+  if (/\b404\b|not[\s_-]?found/i.test(message)) {
+    return FALLBACK_REASON_MODEL_NOT_FOUND;
+  }
+
   return FALLBACK_REASON_CONNECTION;
 }
 
-async function callGeminiWithTimeout(
-  factsPayload: unknown,
-  fallback: PlainAnalysisResult
+async function requestGeminiModel(
+  ai: GoogleGenAI,
+  model: string,
+  promptText: string,
+  fallback: PlainAnalysisResult,
+  signal: AbortSignal,
+  remainingMs: number
 ): Promise<PlainAnalysisResult> {
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  if (!apiKey) {
-    return sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY);
+  if (remainingMs <= 0) {
+    return sanitizeDeterministicResult(fallback, FALLBACK_REASON_TIMEOUT);
   }
 
-  const model =
-    (process.env.GEMINI_MODEL || "").trim() || DEFAULT_GEMINI_MODEL;
-  const ai = new GoogleGenAI({ apiKey });
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
   let raceTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
-
   try {
-    const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini):\n${JSON.stringify(
-      factsPayload
-    )}`;
-
     const response = await Promise.race([
       ai.models.generateContent({
         model,
@@ -242,13 +265,13 @@ async function callGeminiWithTimeout(
           temperature: 0.2,
           responseMimeType: "application/json",
           responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-          abortSignal: controller.signal,
+          abortSignal: signal,
         },
       }),
       new Promise<never>((_, reject) => {
         raceTimeoutHandle = setTimeout(
           () => reject(new Error("Gemini timeout")),
-          GEMINI_TIMEOUT_MS
+          remainingMs
         );
       }),
     ]);
@@ -277,13 +300,77 @@ async function callGeminiWithTimeout(
     }
 
     return sanitizeAnalysisResult(parsed, fallback, model);
-  } catch (error) {
-    return sanitizeDeterministicResult(fallback, classifyGeminiError(error));
   } finally {
-    clearTimeout(timeoutHandle);
     if (raceTimeoutHandle !== undefined) {
       clearTimeout(raceTimeoutHandle);
     }
+  }
+}
+
+async function callGeminiWithTimeout(
+  factsPayload: unknown,
+  fallback: PlainAnalysisResult
+): Promise<PlainAnalysisResult> {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY);
+  }
+
+  const primaryModel =
+    (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() ||
+    DEFAULT_GEMINI_MODEL;
+  const ai = new GoogleGenAI({ apiKey });
+  const deadlineMs = Date.now() + GEMINI_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini):\n${JSON.stringify(
+    factsPayload
+  )}`;
+
+  try {
+    try {
+      return await requestGeminiModel(
+        ai,
+        primaryModel,
+        promptText,
+        fallback,
+        controller.signal,
+        GEMINI_TIMEOUT_MS
+      );
+    } catch (primaryError) {
+      if (
+        primaryModel !== SECONDARY_FALLBACK_MODEL &&
+        isModelFallbackEligibleError(primaryError)
+      ) {
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs <= 0) {
+          return sanitizeDeterministicResult(fallback, FALLBACK_REASON_TIMEOUT);
+        }
+
+        try {
+          return await requestGeminiModel(
+            ai,
+            SECONDARY_FALLBACK_MODEL,
+            promptText,
+            fallback,
+            controller.signal,
+            remainingMs
+          );
+        } catch (secondaryError) {
+          return sanitizeDeterministicResult(
+            fallback,
+            classifyGeminiError(secondaryError)
+          );
+        }
+      }
+
+      return sanitizeDeterministicResult(
+        fallback,
+        classifyGeminiError(primaryError)
+      );
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 }
 

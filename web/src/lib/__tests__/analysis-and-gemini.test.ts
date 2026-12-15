@@ -326,7 +326,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     }
   });
 
-  it("defaults to gemini-4-neon, sets model on success, and populates secret-safe fallbackReason on errors and timeout", async () => {
+  it("defaults to gemini-flash-latest, sets model on success, and populates secret-safe fallbackReason on errors and timeout", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
     const prevModel = process.env.GEMINI_MODEL;
     process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
@@ -338,10 +338,14 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
       const overview = buildOverviewPayload([summary], checkMs);
 
-      // 1. Quota / permission error (429 / 403 / 401)
-      generateContentMock.mockRejectedValueOnce(
-        new Error("429 quota exceeded for dummy-test-key-secret-value")
-      );
+      // 1. Quota / permission error on both primary and secondary models (429 / 403 / 401)
+      generateContentMock
+        .mockRejectedValueOnce(
+          new Error("429 quota exceeded for dummy-test-key-secret-value")
+        )
+        .mockRejectedValueOnce(
+          new Error("429 quota exceeded for dummy-test-key-secret-value")
+        );
       const quotaRes = await generateOverviewAnalysis(overview, {
         forceRefresh: true,
       });
@@ -394,7 +398,7 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         vi.useRealTimers();
       }
 
-      // 5. Gemini success defaults to gemini-4-neon and sets model
+      // 5. Gemini success defaults to gemini-flash-latest and sets model
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
           ringkasanUtama: "Semua alat aktif \u2014 ketersediaan 95 %.",
@@ -407,16 +411,88 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         forceRefresh: true,
       });
       expect(generateContentMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ model: "gemini-4-neon" })
+        expect.objectContaining({ model: "gemini-flash-latest" })
       );
       expect(okRes.analysis.source).toBe("gemini");
-      expect(okRes.analysis.model).toBe("gemini-4-neon");
+      expect(okRes.analysis.model).toBe("gemini-flash-latest");
       expect(okRes.analysis.fallbackReason).toBeUndefined();
       expectNoEmDash(okRes.analysis);
       expect(okRes.analysis.ringkasanUtama).toContain("95%");
       expect(okRes.analysis.analisisHidrologi).toContain("misalnya");
       expect(okRes.analysis.analisisHidrologi).toContain("dan hujan");
       expect(okRes.analysis.langkahLapangan[0]).toContain("dan lainnya");
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.GEMINI_API_KEY = prevKey;
+      } else {
+        delete process.env.GEMINI_API_KEY;
+      }
+      if (prevModel !== undefined) {
+        process.env.GEMINI_MODEL = prevModel;
+      } else {
+        delete process.env.GEMINI_MODEL;
+      }
+    }
+  });
+
+  it("falls back automatically to gemini-flash-lite-latest on 429/quota errors and to rule when both fail", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevModel = process.env.GEMINI_MODEL;
+    process.env.GEMINI_API_KEY = "dummy-test-key-secret-value";
+    delete process.env.GEMINI_MODEL;
+
+    try {
+      const checkMs = new Date("2026-12-15T10:00:00+07:00").getTime();
+      const series = [makePoint("2026-12-15T09:00:00+07:00")];
+      const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
+      const overview = buildOverviewPayload([summary], checkMs);
+
+      // 1. Primary gemini-flash-latest throws 429, secondary gemini-flash-lite-latest succeeds
+      generateContentMock
+        .mockRejectedValueOnce(new Error("429 quota exceeded on primary"))
+        .mockResolvedValueOnce({
+          text: JSON.stringify({
+            ringkasanUtama: "Semua alat aktif dengan cadangan model ringan.",
+            analisisHidrologi: "TMAT berada di -25,0 cm dalam batas aman.",
+            catatanPerangkat: "GPS aktif 7 satelit.",
+            langkahLapangan: ["Pantau blok A07 secara berkala."],
+          }),
+        });
+
+      const liteOkRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ model: "gemini-flash-latest" })
+      );
+      expect(generateContentMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ model: "gemini-flash-lite-latest" })
+      );
+      expect(liteOkRes.analysis.source).toBe("gemini");
+      expect(liteOkRes.analysis.model).toBe("gemini-flash-lite-latest");
+      expect(liteOkRes.analysis.fallbackReason).toBeUndefined();
+      expectNoEmDash(liteOkRes.analysis);
+
+      // 2. Both primary and secondary throw 429 -> deterministic rule fallback mentioning kuota/izin
+      generateContentMock.mockReset();
+      generateContentMock
+        .mockRejectedValueOnce(new Error("429 quota exceeded on primary"))
+        .mockRejectedValueOnce(new Error("429 resource_exhausted on lite"));
+
+      const bothFailedRes = await generateOverviewAnalysis(overview, {
+        forceRefresh: true,
+      });
+      expect(generateContentMock).toHaveBeenCalledTimes(2);
+      expect(bothFailedRes.analysis.source).toBe("rule");
+      expect(bothFailedRes.analysis.fallbackReason).toBe(
+        "Batas kuota atau izin API Gemini tercapai"
+      );
+      expect(bothFailedRes.analysis.fallbackReason?.toLowerCase()).toMatch(
+        /kuota|izin/
+      );
+      expectNoEmDash(bothFailedRes.analysis);
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;
