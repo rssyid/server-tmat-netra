@@ -9,6 +9,13 @@ vi.mock("@google/genai", () => ({
     STRING: "STRING",
     ARRAY: "ARRAY",
   },
+  ThinkingLevel: {
+    THINKING_LEVEL_UNSPECIFIED: "THINKING_LEVEL_UNSPECIFIED",
+    MINIMAL: "MINIMAL",
+    LOW: "LOW",
+    MEDIUM: "MEDIUM",
+    HIGH: "HIGH",
+  },
   GoogleGenAI: vi.fn().mockImplementation(() => ({
     models: {
       generateContent: generateContentMock,
@@ -380,25 +387,28 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(connRes.analysis.fallbackReason).toBe("Koneksi ke API Gemini gagal");
       expectNoEmDash(connRes.analysis);
 
-      // 4. Timeout after 25_000 ms
+      // 4. Timeout on both primary (18s) and secondary (12s)
       vi.useFakeTimers();
       try {
-        generateContentMock.mockImplementationOnce(() => new Promise(() => {}));
+        generateContentMock
+          .mockImplementationOnce(() => new Promise(() => {}))
+          .mockImplementationOnce(() => new Promise(() => {}));
         const pending = generateOverviewAnalysis(overview, {
           forceRefresh: true,
         });
-        await vi.advanceTimersByTimeAsync(25_000);
+        await vi.advanceTimersByTimeAsync(18_000);
+        await vi.advanceTimersByTimeAsync(12_000);
         const timeoutRes = await pending;
         expect(timeoutRes.analysis.source).toBe("rule");
         expect(timeoutRes.analysis.fallbackReason).toBe(
-          "Waktu tunggu respons AI melewati 25 detik"
+          "Waktu tunggu respons AI habis"
         );
         expectNoEmDash(timeoutRes.analysis);
       } finally {
         vi.useRealTimers();
       }
 
-      // 5. Gemini success defaults to gemini-flash-latest and sets model
+      // 5. Gemini success defaults to gemini-flash-latest with MINIMAL thinkingConfig and maxOutputTokens 900
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
           ringkasanUtama: "Semua alat aktif \u2014 ketersediaan 95 %.",
@@ -411,7 +421,13 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         forceRefresh: true,
       });
       expect(generateContentMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ model: "gemini-flash-latest" })
+        expect.objectContaining({
+          model: "gemini-flash-latest",
+          config: expect.objectContaining({
+            maxOutputTokens: 900,
+            thinkingConfig: { thinkingLevel: "MINIMAL" },
+          }),
+        })
       );
       expect(okRes.analysis.source).toBe("gemini");
       expect(okRes.analysis.model).toBe("gemini-flash-latest");
@@ -493,6 +509,56 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         /kuota|izin/
       );
       expectNoEmDash(bothFailedRes.analysis);
+
+      // 3. Timeout on primary triggers secondary gemini-flash-lite-latest with a fresh non-aborted signal
+      generateContentMock.mockReset();
+      vi.useFakeTimers();
+      try {
+        generateContentMock
+          .mockImplementationOnce(() => new Promise(() => {}))
+          .mockImplementationOnce(async (req: { config?: { abortSignal?: AbortSignal } }) => {
+            expect(req.config?.abortSignal?.aborted).toBe(false);
+            return {
+              text: JSON.stringify({
+                ringkasanUtama: "Analisis selesai lewat model cadangan.",
+                analisisHidrologi: "TMAT berada di -25,0 cm dalam batas ideal.",
+                catatanPerangkat: "GPS aktif 7 satelit.",
+                langkahLapangan: ["Pantau blok A07 secara berkala."],
+              }),
+            };
+          });
+
+        const timeoutFallbackPromise = generateOverviewAnalysis(overview, {
+          forceRefresh: true,
+        });
+        await vi.advanceTimersByTimeAsync(18_000);
+        const timeoutFallbackRes = await timeoutFallbackPromise;
+        expect(timeoutFallbackRes.analysis.source).toBe("gemini");
+        expect(timeoutFallbackRes.analysis.model).toBe("gemini-flash-lite-latest");
+        expectNoEmDash(timeoutFallbackRes.analysis);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // 4. Gemini 2.5 Flash uses thinkingBudget: 0
+      process.env.GEMINI_MODEL = "gemini-2.5-flash";
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          ringkasanUtama: "Analisis cepat 2.5 Flash.",
+          analisisHidrologi: "TMAT berada di -25,0 cm dalam batas ideal.",
+          catatanPerangkat: "GPS aktif 7 satelit.",
+          langkahLapangan: ["Pantau blok A07 secara berkala."],
+        }),
+      });
+      await generateOverviewAnalysis(overview, { forceRefresh: true });
+      expect(generateContentMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          model: "gemini-2.5-flash",
+          config: expect.objectContaining({
+            thinkingConfig: { thinkingBudget: 0 },
+          }),
+        })
+      );
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;
