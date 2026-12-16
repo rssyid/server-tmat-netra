@@ -65,15 +65,15 @@ export default function StationLocationCard({
       const isGpsLocked = gps.coordSource === "gps";
       const marker = L.circleMarker([activeLat as number, activeLng as number], {
         radius: 10,
-        color: "#111111",
-        weight: 3,
+        color: "#132422",
+        weight: 2.5,
         dashArray: isGpsLocked ? undefined : "4 3",
-        fillColor: isGpsLocked ? "#14532D" : "#FACC15",
-        fillOpacity: 0.95,
+        fillColor: isGpsLocked ? "#166534" : "#B45309",
+        fillOpacity: 0.9,
       }).addTo(map);
 
       marker.bindPopup(
-        `<div style="font-size:12px;line-height:1.45;min-width:170px;">
+        `<div style="font-size:12px;line-height:1.45;min-width:170px;color:#132422;">
           <strong>${meta.pt} · ${meta.estate} · ${meta.block}</strong><br/>
           <span>${isGpsLocked ? "GPS aktif" : "Koordinat referensi Netra360"}</span><br/>
           <span style="font-family:monospace;">${formatDecimalId(activeLat, 5)}, ${formatDecimalId(activeLng, 5)}</span>
@@ -97,15 +97,23 @@ export default function StationLocationCard({
         mapInstanceRef.current = null;
       }
     };
-  }, [hasCoords, activeLat, activeLng, gps.coordSource, meta.pt, meta.estate, meta.block]);
+  }, [
+    hasCoords,
+    activeLat,
+    activeLng,
+    gps.coordSource,
+    meta.pt,
+    meta.estate,
+    meta.block,
+  ]);
 
   return (
     <section
       aria-label="Lokasi dan status GPS perangkat"
-      className="brutal-box p-4 sm:p-5 bg-[#FFFFFF] space-y-4"
+      className="survey-panel space-y-4 p-4 sm:p-5"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b-2 border-[#111111] pb-3">
-        <h2 className="text-lg font-extrabold text-[#111111]">
+      <div className="flex flex-col justify-between gap-2 border-b border-[#C9D3CE] pb-3 sm:flex-row sm:items-center">
+        <h2 className="text-lg font-bold text-[#132422]">
           Lokasi dan status GPS
         </h2>
         <GpsStatusBadge gps={gps} />
@@ -114,57 +122,70 @@ export default function StationLocationCard({
       {hasCoords ? (
         <div
           ref={mapContainerRef}
-          className="w-full h-[250px] border-2 border-[#111111] bg-[#E7E2D6]"
+          className="h-[260px] w-full rounded-[6px] border border-[#6B7E7A] bg-[#E4EBE7]"
           aria-label={`Peta lokasi ${meta.pt} ${meta.estate} ${meta.block}`}
         />
       ) : (
-        <div className="w-full h-[180px] border-2 border-[#111111] bg-[#F5F2EB] flex items-center justify-center p-4 text-center text-sm font-semibold text-[#111111]">
+        <div className="flex h-[180px] w-full items-center justify-center rounded-[6px] border border-[#C9D3CE] bg-[#F6F7F4] p-4 text-center text-sm font-medium text-[#132422]">
           Koordinat lokasi belum tersedia dari GPS maupun referensi Netra360.
         </div>
       )}
 
-      <div className="border-2 border-[#111111] bg-[#F5F2EB] p-3 space-y-2 text-sm">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="font-bold text-[#111111]">Sumber koordinat</span>
+      <div className="space-y-2 rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-[#132422]">Sumber koordinat</span>
           {gps.coordSource === "gps" ? (
-            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold border-2 border-[#111111] bg-[#DCFCE7] text-[#14532D]">
+            <span className="inline-flex items-center rounded-[4px] border border-[#A7DFBE] bg-[#ECFDF5] px-2 py-0.5 text-xs font-semibold text-[#166534]">
               GPS aktif
             </span>
           ) : gps.coordSource === "reference" ? (
-            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold border-2 border-[#111111] bg-[#FEF3C7] text-[#92400E]">
+            <span className="inline-flex items-center rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2 py-0.5 text-xs font-semibold text-[#92400E]">
               Koordinat referensi Netra360 (GPS belum lock)
             </span>
           ) : (
-            <span className="inline-flex items-center px-2 py-0.5 text-xs font-bold border-2 border-[#111111] bg-[#FEE2E2] text-[#B91C1C]">
+            <span className="inline-flex items-center rounded-[4px] border border-[#F5B8B4] bg-[#FEF2F2] px-2 py-0.5 text-xs font-semibold text-[#912018]">
               Belum ada koordinat
             </span>
           )}
         </div>
 
-        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t-2 border-[#111111]">
+        <dl className="grid grid-cols-1 gap-3 border-t border-[#C9D3CE] pt-2 sm:grid-cols-3">
           <div>
-            <dt className="text-xs font-semibold text-[#3F3F46]">Lintang (latitude)</dt>
-            <dd className="font-telemetry font-bold text-[#111111]">
-              {activeLat !== null ? formatDecimalId(activeLat, 5) : "Tidak tersedia"}
+            <dt className="text-xs font-semibold text-[#435350]">
+              Lintang (latitude)
+            </dt>
+            <dd className="font-telemetry font-bold text-[#132422]">
+              {activeLat !== null
+                ? formatDecimalId(activeLat, 5)
+                : "Tidak tersedia"}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-semibold text-[#3F3F46]">Bujur (longitude)</dt>
-            <dd className="font-telemetry font-bold text-[#111111]">
-              {activeLng !== null ? formatDecimalId(activeLng, 5) : "Tidak tersedia"}
+            <dt className="text-xs font-semibold text-[#435350]">
+              Bujur (longitude)
+            </dt>
+            <dd className="font-telemetry font-bold text-[#132422]">
+              {activeLng !== null
+                ? formatDecimalId(activeLng, 5)
+                : "Tidak tersedia"}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-semibold text-[#3F3F46]">Jumlah satelit</dt>
-            <dd className="font-telemetry font-bold text-[#111111]">
-              {satellitesCount !== null ? `${satellitesCount} satelit` : "Tidak ada data"}
+            <dt className="text-xs font-semibold text-[#435350]">
+              Jumlah satelit
+            </dt>
+            <dd className="font-telemetry font-bold text-[#132422]">
+              {satellitesCount !== null
+                ? `${satellitesCount} satelit`
+                : "Tidak ada data"}
             </dd>
           </div>
         </dl>
 
         {gps.coordSource === "reference" && meta.coords && (
-          <p className="text-xs text-[#3F3F46] pt-1">
-            Menampilkan titik referensi {meta.coords.source} ({meta.coords.precision}) karena modul GPS perangkat belum mengunci posisi.
+          <p className="pt-1 text-xs text-[#435350]">
+            Menampilkan titik referensi {meta.coords.source} (
+            {meta.coords.precision}) karena modul GPS perangkat belum mengunci posisi.
           </p>
         )}
       </div>
@@ -174,7 +195,7 @@ export default function StationLocationCard({
           href={mapsUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="brutal-btn w-full bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15] no-underline"
+          className="btn-secondary w-full"
         >
           <svg
             width="16"
@@ -182,7 +203,7 @@ export default function StationLocationCard({
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.2"
+            strokeWidth="2.1"
             aria-hidden="true"
           >
             <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10Z" />

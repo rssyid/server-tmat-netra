@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import { DeviceDetailClient } from "@/components/DeviceDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -13,5 +13,15 @@ export default async function DeviceDetailPage({
   const { imei } = await params;
   const decodedImei = decodeURIComponent(imei);
 
-  return <DeviceDetailClient imei={decodedImei} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F6F7F4] p-6 text-center text-sm font-semibold text-[#132422]">
+          Memuat detail perangkat...
+        </div>
+      }
+    >
+      <DeviceDetailClient imei={decodedImei} />
+    </Suspense>
+  );
 }

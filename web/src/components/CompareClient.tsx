@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -30,6 +36,7 @@ import {
   formatPercentId,
   formatTimeId,
 } from "@/lib/format-id";
+import { parseTimeRangeParam } from "@/lib/url-state";
 import { Navbar } from "@/components/Navbar";
 import {
   DeliveryStatusBadge,
@@ -44,10 +51,10 @@ const RANGE_OPTIONS: { value: TimeRange; label: string }[] = [
 ];
 
 const SERIES_STYLES = [
-  { color: "#111111", dash: undefined, patternLabel: "Garis penuh" },
-  { color: "#B91C1C", dash: "6 3", patternLabel: "Putus sedang" },
-  { color: "#1D4ED8", dash: "2 2", patternLabel: "Titik rapat" },
-  { color: "#14532D", dash: "10 3 2 3", patternLabel: "Strip titik" },
+  { color: "#0D4A45", dash: undefined, patternLabel: "Garis penuh" },
+  { color: "#B42318", dash: "6 3", patternLabel: "Putus sedang" },
+  { color: "#165B8C", dash: "2 2", patternLabel: "Titik rapat" },
+  { color: "#3F6212", dash: "10 3 2 3", patternLabel: "Strip titik" },
 ] as const;
 
 const TREND_LABELS = {
@@ -182,8 +189,8 @@ function CompareTooltip({
   const row = payload[0].payload;
 
   return (
-    <div className="border-2 border-[#111111] bg-[#FFFFFF] p-3 shadow-[4px_4px_0px_#111111] text-xs text-[#111111] min-w-[230px] max-w-[300px]">
-      <p className="font-telemetry font-bold border-b-2 border-[#111111] pb-1.5 mb-2">
+    <div className="min-w-[230px] max-w-[300px] rounded-[6px] border border-[#6B7E7A] bg-[#FFFFFF] p-3 text-xs text-[#132422] shadow-[var(--shadow-overlay)]">
+      <p className="font-telemetry mb-2 border-b border-[#C9D3CE] pb-1.5 font-bold">
         {row.labelWib}
       </p>
       <div className="space-y-1.5">
@@ -206,13 +213,13 @@ function CompareTooltip({
               key={entry.station.meta.imei}
               className="flex items-center justify-between gap-3"
             >
-              <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+              <span className="inline-flex items-center gap-1.5 truncate font-semibold">
                 <LineSwatch color={style.color} dash={style.dash} />
                 <span className="truncate">
                   {entry.station.meta.pt} {entry.station.meta.block}
                 </span>
               </span>
-              <span className="font-telemetry font-bold shrink-0">
+              <span className="font-telemetry shrink-0 font-bold">
                 {formatted}
               </span>
             </div>
@@ -227,11 +234,14 @@ export function CompareClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const imeiParam = searchParams.get("imei");
+  const rangeParam = searchParams.get("range");
 
   const [selectedImeis, setSelectedImeis] = useState<string[]>(() =>
     parseImeiParam(imeiParam)
   );
-  const [range, setRange] = useState<TimeRange>("7d");
+  const [range, setRange] = useState<TimeRange>(() =>
+    parseTimeRangeParam(rangeParam)
+  );
   const [allStations, setAllStations] = useState<StationSummary[]>([]);
   const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -252,7 +262,10 @@ export function CompareClient() {
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [regionFilter, setRegionFilter] = useState<string>("Semua");
-  const [isPickerOpen, setIsPickerOpen] = useState<boolean>(true);
+  // Auto-collapse picker when 2+ stations are already selected so charts lead
+  const [isPickerOpen, setIsPickerOpen] = useState<boolean>(
+    () => parseImeiParam(imeiParam).length < 2
+  );
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
 
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -269,34 +282,65 @@ export function CompareClient() {
       }
       return parsed;
     });
+    if (parsed.length < 2) {
+      setIsPickerOpen(true);
+    }
   }, [imeiParam]);
 
   useEffect(() => {
-    if (cooldownSec <= 0) {
-      return;
-    }
+    setRange(parseTimeRangeParam(rangeParam));
+  }, [rangeParam]);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
     const timer = setInterval(() => {
       setCooldownSec((prev) => (prev > 1 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
   }, [cooldownSec]);
 
-  const updateSelectedImeis = useCallback(
-    (nextImeis: string[]) => {
-      const unique = Array.from(new Set(nextImeis)).slice(0, 4);
-      setSelectedImeis(unique);
-      setSelectionNotice(null);
-      setRegenerateFeedback(null);
-      const nextUrl =
-        unique.length > 0
-          ? `/bandingkan?imei=${encodeURIComponent(unique.join(","))}`
-          : "/bandingkan";
-      router.replace(nextUrl, { scroll: false });
+  const syncUrl = useCallback(
+    (nextImeis: string[], nextRange: TimeRange) => {
+      const params = new URLSearchParams();
+      if (nextImeis.length > 0) {
+        params.set("imei", nextImeis.join(","));
+      }
+      if (nextRange !== "7d") {
+        params.set("range", nextRange);
+      }
+      const qs = params.toString();
+      router.replace(qs ? `/bandingkan?${qs}` : "/bandingkan", {
+        scroll: false,
+      });
     },
     [router]
   );
 
-  // Load 57 stations list for picker & presets
+  const updateSelectedImeis = useCallback(
+    (nextImeis: string[], collapseIfReady = false) => {
+      const unique = Array.from(new Set(nextImeis)).slice(0, 4);
+      setSelectedImeis(unique);
+      setSelectionNotice(null);
+      setRegenerateFeedback(null);
+      if (unique.length < 2) {
+        setIsPickerOpen(true);
+      } else if (collapseIfReady) {
+        setIsPickerOpen(false);
+      }
+      syncUrl(unique, range);
+    },
+    [syncUrl, range]
+  );
+
+  const updateRange = useCallback(
+    (nextRange: TimeRange) => {
+      setRegenerateFeedback(null);
+      setRange(nextRange);
+      syncUrl(selectedImeis, nextRange);
+    },
+    [syncUrl, selectedImeis]
+  );
+
   const loadOverviewStations = useCallback(async () => {
     setOverviewLoading(true);
     setOverviewError(null);
@@ -349,7 +393,9 @@ export function CompareClient() {
           signal,
         });
         if (!res.ok) {
-          setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          setAnalysis(
+            (prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback)
+          );
           if (forceRefresh) {
             setRegenerateFeedback({
               kind: "error",
@@ -376,7 +422,9 @@ export function CompareClient() {
             }
           }
         } else {
-          setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          setAnalysis(
+            (prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback)
+          );
           if (forceRefresh) {
             setRegenerateFeedback({
               kind: "error",
@@ -387,7 +435,9 @@ export function CompareClient() {
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
-          setAnalysis((prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback));
+          setAnalysis(
+            (prev) => prev ?? buildFallbackCompareAnalysis(payloadForFallback)
+          );
           if (forceRefresh) {
             setRegenerateFeedback({
               kind: "error",
@@ -407,7 +457,6 @@ export function CompareClient() {
     []
   );
 
-  // Fetch comparison series when >= 2 stations selected
   const loadCompareData = useCallback(
     async (imeis: string[], targetRange: TimeRange) => {
       if (analysisAbortRef.current) {
@@ -471,9 +520,7 @@ export function CompareClient() {
   }, [selectedImeis, range, loadCompareData]);
 
   const handleRefresh = useCallback(async () => {
-    if (isRefreshing || cooldownSec > 0) {
-      return;
-    }
+    if (isRefreshing || cooldownSec > 0) return;
     setIsRefreshing(true);
     try {
       const res = await fetch("/api/refresh", { method: "POST" });
@@ -557,12 +604,16 @@ export function CompareClient() {
     [selectedImeis, updateSelectedImeis]
   );
 
-  // Quick 1-click preset combinations
   const quickPresets = useMemo(() => {
     if (allStations.length < 2) {
       return [];
     }
-    const presets: { id: string; label: string; description: string; imeis: string[] }[] = [];
+    const presets: {
+      id: string;
+      label: string;
+      description: string;
+      imeis: string[];
+    }[] = [];
 
     const driest = [...allStations]
       .filter((s) => s.lastValueCm !== null)
@@ -592,10 +643,12 @@ export function CompareClient() {
     }
 
     const kalbarActive = allStations.find(
-      (s) => s.meta.region.toLowerCase().includes("kalbar") && s.status === "Aktif"
+      (s) =>
+        s.meta.region.toLowerCase().includes("kalbar") && s.status === "Aktif"
     );
     const riauActive = allStations.find(
-      (s) => s.meta.region.toLowerCase().includes("riau") && s.status === "Aktif"
+      (s) =>
+        s.meta.region.toLowerCase().includes("riau") && s.status === "Aktif"
     );
     if (kalbarActive && riauActive) {
       presets.push({
@@ -612,7 +665,8 @@ export function CompareClient() {
         const peer = allStations.find(
           (s) =>
             s.meta.imei !== current.meta.imei &&
-            (s.meta.pt === current.meta.pt || s.meta.region === current.meta.region)
+            (s.meta.pt === current.meta.pt ||
+              s.meta.region === current.meta.region)
         );
         if (peer) {
           presets.unshift({
@@ -628,7 +682,6 @@ export function CompareClient() {
     return presets;
   }, [allStations, selectedImeis, stationMap]);
 
-  // Merge time-series across selected stations for synchronized Recharts overlay
   const mergedChartData = useMemo<MergedComparePoint[]>(() => {
     if (!comparePayload || comparePayload.stations.length === 0) {
       return [];
@@ -717,44 +770,42 @@ export function CompareClient() {
   const entries = comparePayload?.stations ?? [];
 
   return (
-    <div className="min-h-screen bg-[#F5F2EB] text-[#111111]">
+    <div className="min-h-screen bg-[#F6F7F4] text-[#132422]">
       <Navbar
         lastCheckedWib={comparePayload?.generatedAtWibLabel}
         onRefresh={handleRefresh}
         isRefreshing={isRefreshing}
         cooldownSec={cooldownSec}
+        compareCount={selectedImeis.length}
       />
 
       <main
         id="main-content"
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6"
+        className="mx-auto w-full max-w-7xl space-y-4 px-3 py-4 sm:px-6 sm:py-6"
       >
         {/* Page Header & Range Controls */}
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-          <div className="space-y-2">
-            <Link
-              href="/"
-              className="brutal-btn bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15] no-underline mb-2"
-            >
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
+          <div className="space-y-1.5">
+            <Link href="/" className="btn-secondary text-xs sm:text-sm">
               <svg
                 width="16"
                 height="16"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.4"
+                strokeWidth="2.1"
                 aria-hidden="true"
               >
                 <path d="M19 12H5" />
                 <path d="m12 19-7-7 7-7" />
               </svg>
-              Kembali ke ringkasan
+              <span>Kembali ke ringkasan</span>
             </Link>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#111111]">
+            <h1 className="text-xl font-bold text-[#132422] sm:text-2xl">
               Bandingkan perangkat TMAT
             </h1>
-            <p className="text-sm text-[#3F3F46] max-w-[68ch]">
-              Pilih 2 sampai 4 perangkat untuk membandingkan tren kedalaman air tanah, curah hujan, kelembaban tanah, dan kesehatan sensor dalam satu layar.
+            <p className="max-w-[68ch] text-xs text-[#435350] sm:text-sm">
+              Pilih 2 sampai 4 perangkat untuk membandingkan tren kedalaman air tanah, curah hujan, kelembaban tanah, dan kesehatan sensor dalam satu sumbu waktu.
             </p>
           </div>
 
@@ -762,7 +813,7 @@ export function CompareClient() {
             <div
               role="group"
               aria-label="Pilih rentang waktu perbandingan"
-              className="inline-flex flex-wrap gap-2"
+              className="inline-flex flex-wrap gap-1.5"
             >
               {RANGE_OPTIONS.map((opt) => {
                 const isSelected = range === opt.value;
@@ -771,15 +822,12 @@ export function CompareClient() {
                     key={opt.value}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => {
-                      setRegenerateFeedback(null);
-                      setRange(opt.value);
-                    }}
-                    className={`brutal-btn ${
+                    onClick={() => updateRange(opt.value)}
+                    className={
                       isSelected
-                        ? "bg-[#14332B] text-[#FFFFFF]"
-                        : "bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15]"
-                    }`}
+                        ? "btn-primary text-xs sm:text-sm"
+                        : "btn-secondary text-xs sm:text-sm"
+                    }
                   >
                     {opt.label}
                   </button>
@@ -791,7 +839,7 @@ export function CompareClient() {
               <button
                 type="button"
                 onClick={handleDownloadCsv}
-                className="brutal-btn bg-[#FACC15] text-[#111111]"
+                className="btn-secondary text-xs sm:text-sm"
               >
                 Unduh CSV gabungan
               </button>
@@ -799,18 +847,18 @@ export function CompareClient() {
           </div>
         </div>
 
-        {/* Station Picker Section */}
+        {/* Compact Selected Chips & Auto-Collapsed Picker */}
         <section
           aria-label="Pemilih perangkat untuk dibandingkan"
-          className="brutal-box bg-[#FFFFFF] p-4 sm:p-5 space-y-4"
+          className="survey-panel space-y-3 p-3.5 sm:p-4"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
             <div>
-              <h2 className="text-lg font-extrabold text-[#111111]">
+              <h2 className="text-base font-bold text-[#132422]">
                 Perangkat terpilih ({selectedImeis.length} dari 4)
               </h2>
-              <p className="text-xs sm:text-sm text-[#3F3F46]">
-                Setiap perangkat memiliki warna dan pola garis berbeda agar mudah dibedakan.
+              <p className="text-xs text-[#435350]">
+                Setiap perangkat memakai warna dan pola garis berbeda agar tetap terbaca jelas.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -818,7 +866,7 @@ export function CompareClient() {
                 <button
                   type="button"
                   onClick={() => updateSelectedImeis([])}
-                  className="brutal-btn bg-[#FFFFFF] text-[#B91C1C] hover:bg-[#FEE2E2]"
+                  className="btn-secondary text-xs text-[#912018] hover:border-[#B42318] hover:bg-[#FEF2F2]"
                 >
                   Kosongkan pilihan
                 </button>
@@ -827,9 +875,9 @@ export function CompareClient() {
                 type="button"
                 aria-expanded={isPickerOpen}
                 onClick={() => setIsPickerOpen((prev) => !prev)}
-                className="brutal-btn bg-[#F5F2EB] text-[#111111] hover:bg-[#FACC15]"
+                className="btn-secondary text-xs sm:text-sm"
               >
-                {isPickerOpen ? "Tutup daftar alat" : "Pilih perangkat"}
+                {isPickerOpen ? "Tutup daftar alat" : "Ubah pilihan alat"}
               </button>
             </div>
           </div>
@@ -837,38 +885,39 @@ export function CompareClient() {
           {selectionNotice && (
             <div
               role="status"
-              className="border-2 border-[#111111] bg-[#FEF3C7] text-[#92400E] px-3 py-2 text-xs sm:text-sm font-bold"
+              className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#92400E] sm:text-sm"
             >
               {selectionNotice}
             </div>
           )}
 
-          {/* Selected Chips */}
           {selectedImeis.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               {selectedImeis.map((imei, idx) => {
                 const style = SERIES_STYLES[idx % SERIES_STYLES.length];
                 const st =
                   stationMap.get(imei) ??
                   entries.find((e) => e.station.meta.imei === imei)?.station;
+                const displayName = st
+                  ? `${st.meta.pt} · ${st.meta.estate} · ${st.meta.block}`
+                  : `IMEI ${imei}`;
+
                 return (
                   <div
                     key={imei}
-                    className="border-2 border-[#111111] bg-[#F5F2EB] p-3 flex items-start justify-between gap-2"
+                    className="flex items-center justify-between gap-2 rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] px-3 py-2"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
                         <LineSwatch color={style.color} dash={style.dash} />
-                        <span className="text-[11px] font-bold text-[#3F3F46]">
+                        <span className="text-[11px] font-medium text-[#435350]">
                           {style.patternLabel}
                         </span>
                       </div>
-                      <p className="text-sm font-extrabold text-[#111111] truncate">
-                        {st
-                          ? `${st.meta.pt} · ${st.meta.estate} · ${st.meta.block}`
-                          : `IMEI ${imei}`}
+                      <p className="truncate text-sm font-bold text-[#132422]">
+                        {displayName}
                       </p>
-                      <p className="text-xs font-telemetry text-[#3F3F46]">
+                      <p className="font-telemetry text-xs text-[#435350]">
                         {imei}
                         {st && st.lastValueCm !== null
                           ? ` · ${formatDecimalId(st.lastValueCm, 1)} cm`
@@ -878,8 +927,8 @@ export function CompareClient() {
                     <button
                       type="button"
                       onClick={() => toggleStation(imei)}
-                      aria-label={`Hapus ${st ? `${st.meta.pt} ${st.meta.block}` : imei} dari perbandingan`}
-                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border-2 border-[#111111] bg-[#FFFFFF] text-[#111111] hover:bg-[#FEE2E2] hover:text-[#B91C1C] font-extrabold text-xs shrink-0"
+                      aria-label={`Hapus ${displayName} dari perbandingan`}
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[4px] border border-[#6B7E7A] bg-[#FFFFFF] px-2 text-xs font-semibold text-[#132422] transition-colors hover:border-[#B42318] hover:bg-[#FEF2F2] hover:text-[#912018]"
                     >
                       Hapus
                     </button>
@@ -889,14 +938,13 @@ export function CompareClient() {
             </div>
           )}
 
-          {/* Searchable Device Selector */}
           {isPickerOpen && (
-            <div className="border-2 border-[#111111] bg-[#F5F2EB] p-3 sm:p-4 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="space-y-3 rounded-[4px] border border-[#C9D3CE] bg-[#EDF1EE] p-3 sm:p-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="md:col-span-2">
                   <label
                     htmlFor="compare-station-search"
-                    className="block text-xs font-extrabold text-[#111111] mb-1"
+                    className="mb-1 block text-xs font-semibold text-[#132422]"
                   >
                     Cari perangkat (PT, estate, blok, wilayah, atau IMEI)
                   </label>
@@ -906,13 +954,13 @@ export function CompareClient() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Ketik nama blok, PT, atau nomor IMEI..."
-                    className="w-full min-h-[44px] px-3 py-2 border-2 border-[#111111] bg-[#FFFFFF] text-sm text-[#111111] font-medium"
+                    className="survey-input w-full"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="compare-region-filter"
-                    className="block text-xs font-extrabold text-[#111111] mb-1"
+                    className="mb-1 block text-xs font-semibold text-[#132422]"
                   >
                     Filter wilayah
                   </label>
@@ -920,7 +968,7 @@ export function CompareClient() {
                     id="compare-region-filter"
                     value={regionFilter}
                     onChange={(e) => setRegionFilter(e.target.value)}
-                    className="w-full min-h-[44px] px-3 py-2 border-2 border-[#111111] bg-[#FFFFFF] text-sm font-bold text-[#111111]"
+                    className="survey-input w-full"
                   >
                     {regionOptions.map((reg) => (
                       <option key={reg} value={reg}>
@@ -932,46 +980,47 @@ export function CompareClient() {
               </div>
 
               {overviewLoading ? (
-                <p className="text-sm font-semibold text-[#3F3F46] py-3">
+                <p className="py-3 text-sm font-medium text-[#435350]">
                   Memuat daftar 57 stasiun dari Netra360...
                 </p>
               ) : overviewError ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FEE2E2] border-2 border-[#111111] p-3 text-sm text-[#B91C1C] font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#F5B8B4] bg-[#FEF2F2] p-3 text-sm font-semibold text-[#912018]">
                   <span>{overviewError}</span>
                   <button
                     type="button"
                     onClick={() => void loadOverviewStations()}
-                    className="brutal-btn bg-[#FFFFFF] text-[#111111]"
+                    className="btn-secondary text-xs"
                   >
                     Muat ulang daftar
                   </button>
                 </div>
               ) : filteredStations.length === 0 ? (
-                <p className="text-sm font-semibold text-[#3F3F46] py-3">
+                <p className="py-3 text-sm font-medium text-[#435350]">
                   Tidak ada perangkat yang cocok dengan pencarian Anda.
                 </p>
               ) : (
-                <div className="max-h-[280px] overflow-y-auto border-2 border-[#111111] bg-[#FFFFFF] divide-y divide-[#D4D4D8]">
+                <div className="max-h-[260px] divide-y divide-[#C9D3CE] overflow-y-auto rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF]">
                   {filteredStations.map((st) => {
                     const isSelected = selectedImeis.includes(st.meta.imei);
-                    const isDisabled = !isSelected && selectedImeis.length >= 4;
+                    const isDisabled =
+                      !isSelected && selectedImeis.length >= 4;
                     return (
                       <button
                         key={st.meta.imei}
                         type="button"
                         disabled={isDisabled}
                         onClick={() => toggleStation(st.meta.imei)}
-                        className={`w-full min-h-[48px] px-3 py-2.5 text-left flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 transition-colors ${
+                        className={`flex min-h-[48px] w-full flex-col justify-between gap-2 px-3 py-2 text-left transition-colors sm:flex-row sm:items-center ${
                           isSelected
-                            ? "bg-[#DCFCE7]"
-                            : "bg-[#FFFFFF] hover:bg-[#F5F2EB]"
+                            ? "bg-[#E6F2F0]"
+                            : "bg-[#FFFFFF] hover:bg-[#F6F7F4]"
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="text-sm font-extrabold text-[#111111] truncate">
+                          <div className="truncate text-sm font-bold text-[#132422]">
                             {st.meta.pt} · {st.meta.estate} · {st.meta.block}
                           </div>
-                          <div className="text-xs text-[#3F3F46] flex flex-wrap items-center gap-x-3 gap-y-0.5 font-telemetry">
+                          <div className="font-telemetry flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#435350]">
                             <span>{st.meta.region}</span>
                             <span>{st.meta.imei}</span>
                             <span>
@@ -984,13 +1033,13 @@ export function CompareClient() {
                           </div>
                         </div>
                         <span
-                          className={`inline-flex items-center justify-center px-3 py-1.5 text-xs font-extrabold border-2 border-[#111111] shrink-0 ${
+                          className={`inline-flex shrink-0 items-center justify-center rounded-[4px] border px-3 py-1 text-xs font-semibold ${
                             isSelected
-                              ? "bg-[#14532D] text-[#FFFFFF]"
-                              : "bg-[#FACC15] text-[#111111]"
+                              ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                              : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422]"
                           }`}
                         >
-                          {isSelected ? "Terpilih (klik batal)" : "Tambah"}
+                          {isSelected ? "Terpilih (klik batal)" : "+ Tambah"}
                         </span>
                       </button>
                     );
@@ -1005,33 +1054,30 @@ export function CompareClient() {
         {selectedImeis.length < 2 && (
           <section
             aria-label="Pilih minimal dua perangkat"
-            className="brutal-box bg-[#FFFFFF] p-5 sm:p-6 space-y-4"
+            className="survey-panel space-y-4 p-5"
           >
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#111111]">
+            <h2 className="text-lg font-bold text-[#132422]">
               {selectedImeis.length === 1
                 ? "Pilih minimal 1 perangkat lagi untuk memulai perbandingan"
                 : "Pilih minimal 2 perangkat untuk dibandingkan"}
             </h2>
-            <p className="text-sm text-[#3F3F46] max-w-[68ch]">
+            <p className="max-w-[68ch] text-sm text-[#435350]">
               Gunakan daftar pemilih di atas atau klik salah satu kombinasi cepat berikut berdasarkan data terbaru dari 57 stasiun.
             </p>
 
             {quickPresets.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              <div className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-3">
                 {quickPresets.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => {
-                      updateSelectedImeis(preset.imeis);
-                      setIsPickerOpen(false);
-                    }}
-                    className="border-2 border-[#111111] shadow-[3px_3px_0px_#111111] bg-[#F5F2EB] hover:bg-[#FACC15] p-4 text-left flex flex-col justify-between gap-2 min-h-[88px] transition-colors"
+                    onClick={() => updateSelectedImeis(preset.imeis, true)}
+                    className="flex min-h-[88px] flex-col justify-between gap-2 rounded-[6px] border border-[#6B7E7A] bg-[#F6F7F4] p-4 text-left transition-colors hover:border-[#0D4A45] hover:bg-[#E6F2F0]"
                   >
-                    <span className="text-sm font-extrabold text-[#111111]">
+                    <span className="text-sm font-bold text-[#132422]">
                       {preset.label}
                     </span>
-                    <span className="text-xs text-[#3F3F46]">
+                    <span className="text-xs text-[#435350]">
                       {preset.description}
                     </span>
                   </button>
@@ -1045,7 +1091,7 @@ export function CompareClient() {
         {selectedImeis.length >= 2 && compareLoading && !comparePayload && (
           <div
             aria-busy="true"
-            className="brutal-box bg-[#FFFFFF] p-8 text-center text-sm font-bold text-[#3F3F46]"
+            className="survey-panel p-8 text-center text-sm font-semibold text-[#435350]"
           >
             Mengambil data deret waktu untuk {selectedImeis.length} perangkat...
           </div>
@@ -1055,42 +1101,636 @@ export function CompareClient() {
         {selectedImeis.length >= 2 && compareError && (
           <section
             role="alert"
-            className="brutal-box bg-[#FEE2E2] p-5 space-y-3 text-[#451A1A]"
+            className="space-y-3 rounded-[6px] border border-[#F5B8B4] bg-[#FEF2F2] p-5 text-[#912018]"
           >
-            <h2 className="text-lg font-extrabold text-[#B91C1C]">
+            <h2 className="text-lg font-bold text-[#912018]">
               Gagal memuat data perbandingan
             </h2>
-            <p className="text-sm font-semibold">{compareError}</p>
+            <p className="text-sm font-medium">{compareError}</p>
             <button
               type="button"
               onClick={() => void loadCompareData(selectedImeis, range)}
-              className="brutal-btn bg-[#FACC15] text-[#111111]"
+              className="btn-danger"
             >
               Coba lagi
             </button>
           </section>
         )}
 
-        {/* Compare Results */}
+        {/* Compare Results: Charts FIRST, Matrix SECOND, Analysis THIRD */}
         {selectedImeis.length >= 2 && comparePayload && entries.length >= 2 && (
-          <div className="space-y-6">
-            {/* Compare Narrative Analysis Card */}
+          <div className="space-y-4">
+            {/* 1. 3 Synchronized Overlay Charts */}
+            <section
+              aria-label="Grafik perbandingan 3 sensor"
+              className="survey-panel space-y-5 p-4 sm:p-5"
+            >
+              <div className="flex flex-col gap-3 border-b border-[#C9D3CE] pb-3">
+                <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+                  <h2 className="text-lg font-bold text-[#132422]">
+                    Grafik perbandingan tersinkronisasi
+                  </h2>
+                  {compareLoading && (
+                    <span className="self-start rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2.5 py-1 text-xs font-semibold text-[#92400E]">
+                      Memperbarui grafik...
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {entries.map((entry, idx) => {
+                    const style = SERIES_STYLES[idx % SERIES_STYLES.length];
+                    return (
+                      <div
+                        key={entry.station.meta.imei}
+                        className="inline-flex items-center gap-2 rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] px-3 py-1 text-xs font-semibold text-[#132422]"
+                      >
+                        <LineSwatch color={style.color} dash={style.dash} />
+                        <span>
+                          {entry.station.meta.pt} · {entry.station.meta.block}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {mergedChartData.length === 0 ? (
+                <div className="rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] p-5 text-sm font-medium text-[#132422]">
+                  Belum ada data sensor pada rentang waktu yang dipilih untuk perangkat ini.
+                </div>
+              ) : (
+                <>
+                  {/* Chart 1: TMAT Overlay */}
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-[#132422] sm:text-base">
+                      Kedalaman air tanah (cm)
+                    </h3>
+                    <div className="h-[240px] w-full min-w-0 sm:h-[260px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={mergedChartData}
+                          syncId="compare-sync"
+                          margin={{ top: 12, right: 12, left: -6, bottom: 4 }}
+                        >
+                          <CartesianGrid stroke="#DDE3E0" strokeDasharray="3 3" />
+                          <XAxis
+                            dataKey="timestampIso"
+                            tickFormatter={(_v, idx) =>
+                              mergedChartData[idx]?.shortTick ?? ""
+                            }
+                            minTickGap={36}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                          />
+                          <YAxis
+                            domain={tmatDomain}
+                            tickFormatter={(v) => formatDecimalId(Number(v), 0)}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                            width={48}
+                          />
+                          <Tooltip
+                            content={
+                              <CompareTooltip
+                                entries={entries}
+                                metricType="tmat"
+                              />
+                            }
+                          />
+                          <ReferenceLine
+                            y={-10}
+                            stroke="#165B8C"
+                            strokeWidth={1.75}
+                            strokeDasharray="6 3"
+                            label={{
+                              value: "Batas dangkal -10 cm",
+                              position: "insideTopRight",
+                              fill: "#165B8C",
+                              fontSize: 11,
+                              fontWeight: 700,
+                            }}
+                          />
+                          <ReferenceLine
+                            y={-40}
+                            stroke="#B42318"
+                            strokeWidth={1.75}
+                            strokeDasharray="6 3"
+                            label={{
+                              value: "Batas kering -40 cm",
+                              position: "insideBottomRight",
+                              fill: "#B42318",
+                              fontSize: 11,
+                              fontWeight: 700,
+                            }}
+                          />
+                          {entries.map((entry, idx) => {
+                            const style =
+                              SERIES_STYLES[idx % SERIES_STYLES.length];
+                            return (
+                              <Line
+                                key={entry.station.meta.imei}
+                                type="monotone"
+                                dataKey={`tmat_${idx}`}
+                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
+                                stroke={style.color}
+                                strokeWidth={2.25}
+                                strokeDasharray={style.dash}
+                                dot={false}
+                                connectNulls={false}
+                                isAnimationActive={false}
+                                activeDot={{
+                                  r: 5,
+                                  fill: style.color,
+                                  stroke: "#FFFFFF",
+                                  strokeWidth: 2,
+                                }}
+                              />
+                            );
+                          })}
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Chart 2: Rainfall Overlay */}
+                  <div className="space-y-2 border-t border-[#C9D3CE] pt-4">
+                    <h3 className="text-sm font-bold text-[#132422] sm:text-base">
+                      Curah hujan per jam (mm)
+                    </h3>
+                    <div className="h-[185px] w-full min-w-0 sm:h-[200px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={mergedChartData}
+                          syncId="compare-sync"
+                          margin={{ top: 8, right: 12, left: -6, bottom: 4 }}
+                        >
+                          <CartesianGrid stroke="#DDE3E0" strokeDasharray="3 3" />
+                          <XAxis
+                            dataKey="timestampIso"
+                            tickFormatter={(_v, idx) =>
+                              mergedChartData[idx]?.shortTick ?? ""
+                            }
+                            minTickGap={36}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                          />
+                          <YAxis
+                            domain={[0, rainMax]}
+                            tickFormatter={(v) => formatDecimalId(Number(v), 0)}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                            width={48}
+                          />
+                          <Tooltip
+                            content={
+                              <CompareTooltip
+                                entries={entries}
+                                metricType="rain"
+                              />
+                            }
+                          />
+                          {entries.map((entry, idx) => {
+                            const style =
+                              SERIES_STYLES[idx % SERIES_STYLES.length];
+                            return (
+                              <Line
+                                key={entry.station.meta.imei}
+                                type="monotone"
+                                dataKey={`rain_${idx}`}
+                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
+                                stroke={style.color}
+                                strokeWidth={2.25}
+                                strokeDasharray={style.dash}
+                                dot={false}
+                                connectNulls={false}
+                                isAnimationActive={false}
+                                activeDot={{
+                                  r: 5,
+                                  fill: style.color,
+                                  stroke: "#FFFFFF",
+                                  strokeWidth: 2,
+                                }}
+                              />
+                            );
+                          })}
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Chart 3: Soil Moisture Overlay */}
+                  <div className="space-y-2 border-t border-[#C9D3CE] pt-4">
+                    <h3 className="text-sm font-bold text-[#132422] sm:text-base">
+                      Kelembaban tanah (%)
+                    </h3>
+                    <div className="h-[185px] w-full min-w-0 sm:h-[200px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={mergedChartData}
+                          syncId="compare-sync"
+                          margin={{ top: 8, right: 12, left: -6, bottom: 4 }}
+                        >
+                          <CartesianGrid stroke="#DDE3E0" strokeDasharray="3 3" />
+                          <XAxis
+                            dataKey="timestampIso"
+                            tickFormatter={(_v, idx) =>
+                              mergedChartData[idx]?.shortTick ?? ""
+                            }
+                            minTickGap={36}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tickFormatter={(v) => `${v}%`}
+                            tick={{
+                              fontSize: 11,
+                              fill: "#435350",
+                              fontFamily: "var(--font-azeret-mono)",
+                            }}
+                            stroke="#6B7E7A"
+                            width={48}
+                          />
+                          <Tooltip
+                            content={
+                              <CompareTooltip
+                                entries={entries}
+                                metricType="soil"
+                              />
+                            }
+                          />
+                          {entries.map((entry, idx) => {
+                            const style =
+                              SERIES_STYLES[idx % SERIES_STYLES.length];
+                            return (
+                              <Line
+                                key={entry.station.meta.imei}
+                                type="monotone"
+                                dataKey={`soil_${idx}`}
+                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
+                                stroke={style.color}
+                                strokeWidth={2.25}
+                                strokeDasharray={style.dash}
+                                dot={false}
+                                connectNulls={false}
+                                isAnimationActive={false}
+                                activeDot={{
+                                  r: 5,
+                                  fill: style.color,
+                                  stroke: "#FFFFFF",
+                                  strokeWidth: 2,
+                                }}
+                              />
+                            );
+                          })}
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* 2. Side-by-side Comparison Matrix */}
+            <section
+              aria-label="Tabel matriks perbandingan perangkat"
+              className="survey-panel overflow-hidden"
+            >
+              <div className="border-b border-[#C9D3CE] bg-[#EDF1EE] p-4 sm:p-5">
+                <h2 className="text-lg font-bold text-[#132422]">
+                  Matriks perbandingan metrik perangkat
+                </h2>
+              </div>
+
+              {/* Desktop Matrix Table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#C9D3CE] bg-[#FFFFFF]">
+                      <th className="w-[210px] px-4 py-3 font-bold text-[#132422]">
+                        Parameter
+                      </th>
+                      {entries.map((entry, idx) => {
+                        const style = SERIES_STYLES[idx % SERIES_STYLES.length];
+                        return (
+                          <th
+                            key={entry.station.meta.imei}
+                            className="px-4 py-3 font-bold text-[#132422]"
+                          >
+                            <div className="mb-1 flex items-center gap-2">
+                              <LineSwatch
+                                color={style.color}
+                                dash={style.dash}
+                              />
+                              <span>
+                                {entry.station.meta.pt} ·{" "}
+                                {entry.station.meta.block}
+                              </span>
+                            </div>
+                            <span className="font-telemetry text-xs font-normal text-[#435350]">
+                              {entry.station.meta.estate} ·{" "}
+                              {entry.station.meta.region}
+                            </span>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#C9D3CE]">
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Status kirim
+                      </td>
+                      {entries.map((e) => (
+                        <td key={e.station.meta.imei} className="px-4 py-3">
+                          <DeliveryStatusBadge status={e.station.status} />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Zona PP 57/2016
+                      </td>
+                      {entries.map((e) => (
+                        <td key={e.station.meta.imei} className="px-4 py-3">
+                          <TmatZoneBadge zone={e.metrics.zone} />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        TMAT terkini
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 font-bold text-[#132422]"
+                        >
+                          {e.metrics.latestCm !== null
+                            ? `${formatDecimalId(e.metrics.latestCm, 1)} cm`
+                            : "Kosong"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Tren TMAT periode
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 text-[#132422]"
+                        >
+                          {e.metrics.trendPerDayCm !== null
+                            ? `${e.metrics.trendPerDayCm > 0 ? "+" : ""}${formatDecimalId(e.metrics.trendPerDayCm, 1)} cm/hari (${TREND_LABELS[e.metrics.trendDirection]})`
+                            : "Belum ada data"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Rentang TMAT (min sampai maks)
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 text-[#132422]"
+                        >
+                          {e.metrics.minCm !== null && e.metrics.maxCm !== null
+                            ? `${formatDecimalId(e.metrics.minCm, 1)} sampai ${formatDecimalId(e.metrics.maxCm, 1)} cm`
+                            : "Belum ada data"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Total hujan periode
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 font-bold text-[#165B8C]"
+                        >
+                          {formatDecimalId(e.metrics.totalRainMm, 1)} mm (
+                          {e.metrics.rainHours} jam)
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Kelembaban tanah terkini
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 font-bold text-[#166534]"
+                        >
+                          {e.metrics.latestSoilMoisturePct !== null
+                            ? formatPercentId(e.metrics.latestSoilMoisturePct)
+                            : "Kosong"}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Ketersediaan 7 hari
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 text-[#132422]"
+                        >
+                          {formatPercentId(e.station.availabilityPct7d)} (
+                          {e.station.receivedHours7d}/{e.station.expectedHours7d}{" "}
+                          jam)
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Status GPS
+                      </td>
+                      {entries.map((e) => (
+                        <td key={e.station.meta.imei} className="px-4 py-3">
+                          <GpsStatusBadge gps={e.station.gps} />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Anomali periode
+                      </td>
+                      {entries.map((e) => (
+                        <td
+                          key={e.station.meta.imei}
+                          className="font-telemetry px-4 py-3 font-bold"
+                        >
+                          {e.metrics.anomalyCount > 0 ? (
+                            <span className="text-[#912018]">
+                              {e.metrics.anomalyCount} anomali
+                            </span>
+                          ) : (
+                            <span className="text-[#166534]">Tidak ada</span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-semibold text-[#132422]">
+                        Detail perangkat
+                      </td>
+                      {entries.map((e) => (
+                        <td key={e.station.meta.imei} className="px-4 py-3">
+                          <Link
+                            href={`/perangkat/${encodeURIComponent(e.station.meta.imei)}`}
+                            className="btn-secondary text-xs"
+                          >
+                            Lihat detail
+                          </Link>
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Stacked Comparison Cards */}
+              <div className="divide-y divide-[#C9D3CE] md:hidden">
+                {entries.map((e, idx) => {
+                  const style = SERIES_STYLES[idx % SERIES_STYLES.length];
+                  return (
+                    <article
+                      key={e.station.meta.imei}
+                      className="space-y-3 bg-[#FFFFFF] p-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <LineSwatch color={style.color} dash={style.dash} />
+                          <h3 className="text-base font-bold text-[#132422]">
+                            {e.station.meta.pt} · {e.station.meta.estate} ·{" "}
+                            {e.station.meta.block}
+                          </h3>
+                        </div>
+                        <p className="font-telemetry text-xs text-[#435350]">
+                          {e.station.meta.region} · {e.station.meta.imei}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <DeliveryStatusBadge status={e.station.status} />
+                        <TmatZoneBadge zone={e.metrics.zone} />
+                        <GpsStatusBadge gps={e.station.gps} />
+                      </div>
+
+                      <dl className="grid grid-cols-2 gap-3 pt-1 text-xs">
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            TMAT terkini
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#132422]">
+                            {e.metrics.latestCm !== null
+                              ? `${formatDecimalId(e.metrics.latestCm, 1)} cm`
+                              : "Kosong"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            Tren periode
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#132422]">
+                            {e.metrics.trendPerDayCm !== null
+                              ? `${e.metrics.trendPerDayCm > 0 ? "+" : ""}${formatDecimalId(e.metrics.trendPerDayCm, 1)} cm/hari`
+                              : "Kosong"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            Hujan periode
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#165B8C]">
+                            {formatDecimalId(e.metrics.totalRainMm, 1)} mm
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            Kelembaban
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#166534]">
+                            {e.metrics.latestSoilMoisturePct !== null
+                              ? formatPercentId(e.metrics.latestSoilMoisturePct)
+                              : "Kosong"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            Ketersediaan 7 hari
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#132422]">
+                            {formatPercentId(e.station.availabilityPct7d)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold text-[#435350]">
+                            Anomali
+                          </dt>
+                          <dd className="font-telemetry text-sm font-bold text-[#132422]">
+                            {e.metrics.anomalyCount > 0
+                              ? `${e.metrics.anomalyCount} anomali`
+                              : "Tidak ada"}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <Link
+                        href={`/perangkat/${encodeURIComponent(e.station.meta.imei)}`}
+                        className="btn-secondary w-full text-xs"
+                      >
+                        Lihat detail perangkat
+                      </Link>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 3. Compare Narrative Analysis Card */}
             {analysis && (
               <section
                 aria-label="Analisis perbandingan perangkat"
-                className="brutal-box bg-[#FFFFFF] overflow-hidden"
+                className="survey-panel overflow-hidden"
               >
-                <div className="bg-[#14332B] text-[#FFFFFF] p-4 sm:p-5 border-b-2 border-[#111111] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex flex-col justify-between gap-3 border-b border-[#C9D3CE] bg-[#EDF1EE] p-4 sm:flex-row sm:items-center sm:p-5">
                   <div className="space-y-1.5">
-                    <h2 className="text-lg sm:text-xl font-extrabold text-[#FFFFFF]">
+                    <h2 className="text-lg font-bold text-[#132422]">
                       Analisis perbandingan kondisi antarblok
                     </h2>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span
-                        className={`inline-flex items-center px-2.5 py-1 font-bold border-2 border-[#111111] ${
+                        className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 font-semibold ${
                           analysis.source === "gemini"
-                            ? "bg-[#DCFCE7] text-[#14532D]"
-                            : "bg-[#FEF3C7] text-[#78350F]"
+                            ? "border-[#9EC5DF] bg-[#EBF4FA] text-[#165B8C]"
+                            : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                         }`}
                       >
                         {analysis.source === "gemini"
@@ -1098,11 +1738,11 @@ export function CompareClient() {
                           : "Dibuat oleh aturan otomatis"}
                       </span>
                       {analysisLoading && (
-                        <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#78350F] border-2 border-[#111111]">
+                        <span className="inline-flex items-center rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2 py-0.5 font-semibold text-[#92400E]">
                           Menyempurnakan narasi AI...
                         </span>
                       )}
-                      <span className="text-[#D8ECE3] font-medium">
+                      <span className="font-medium text-[#435350]">
                         Diperbarui {formatDatetimeId(analysis.generatedAtIso)}
                       </span>
                     </div>
@@ -1119,23 +1759,25 @@ export function CompareClient() {
                         true
                       )
                     }
-                    className="brutal-btn bg-[#FACC15] text-[#111111] shrink-0"
+                    className="btn-secondary shrink-0 text-xs sm:text-sm"
                   >
-                    {isRegenerating ? "Membuat ulang analisis..." : "Buat ulang analisis"}
+                    {isRegenerating
+                      ? "Membuat ulang analisis..."
+                      : "Buat ulang analisis"}
                   </button>
                 </div>
 
-                <div className="p-4 sm:p-6 space-y-4">
+                <div className="space-y-4 p-4 sm:p-5">
                   {regenerateFeedback && (
                     <div
                       role="status"
                       aria-live="polite"
-                      className={`border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
+                      className={`rounded-[4px] border px-3 py-2 text-xs font-semibold sm:text-sm ${
                         regenerateFeedback.kind === "success"
-                          ? "bg-[#DCFCE7] text-[#14532D]"
+                          ? "border-[#A7DFBE] bg-[#ECFDF5] text-[#166534]"
                           : regenerateFeedback.kind === "fallback"
-                          ? "bg-[#FEF3C7] text-[#78350F]"
-                          : "bg-[#FEE2E2] text-[#991B1B]"
+                            ? "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
+                            : "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
                       }`}
                     >
                       {regenerateFeedback.message}
@@ -1143,43 +1785,43 @@ export function CompareClient() {
                   )}
 
                   {analysis.source === "rule" && analysis.fallbackReason && (
-                    <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
+                    <p className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-3 py-1.5 text-xs font-medium text-[#92400E]">
                       Catatan: {analysis.fallbackReason}
                     </p>
                   )}
 
-                  <div className="border-2 border-[#111111] bg-[#F5F2EB] p-4">
-                    <p className="text-base font-bold text-[#111111] leading-relaxed max-w-[75ch]">
+                  <div className="rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] p-4">
+                    <p className="max-w-[75ch] text-base font-semibold leading-relaxed text-[#132422]">
                       {analysis.ringkasanUtama}
                     </p>
                   </div>
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="border-2 border-[#111111] p-4 space-y-1.5">
-                      <h3 className="text-sm font-extrabold text-[#111111]">
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <div className="space-y-1.5 rounded-[4px] border border-[#C9D3CE] p-4">
+                      <h3 className="text-sm font-bold text-[#132422]">
                         Perbandingan hidrologi
                       </h3>
-                      <p className="text-sm text-[#111111] leading-relaxed">
+                      <p className="text-sm leading-relaxed text-[#132422]">
                         {analysis.analisisHidrologi}
                       </p>
                     </div>
-                    <div className="border-2 border-[#111111] p-4 space-y-1.5">
-                      <h3 className="text-sm font-extrabold text-[#111111]">
+                    <div className="space-y-1.5 rounded-[4px] border border-[#C9D3CE] p-4">
+                      <h3 className="text-sm font-bold text-[#132422]">
                         Catatan kesehatan perangkat
                       </h3>
-                      <p className="text-sm text-[#111111] leading-relaxed">
+                      <p className="text-sm leading-relaxed text-[#132422]">
                         {analysis.catatanPerangkat}
                       </p>
                     </div>
                   </div>
                   {analysis.langkahLapangan.length > 0 && (
-                    <div className="border-2 border-[#111111] p-4">
-                      <h3 className="text-sm font-extrabold text-[#111111] mb-2">
+                    <div className="rounded-[4px] border border-[#C9D3CE] p-4">
+                      <h3 className="mb-2 text-sm font-bold text-[#132422]">
                         Prioritas tindak lanjut lapangan
                       </h3>
-                      <ul className="space-y-1.5 text-sm text-[#111111]">
+                      <ul className="space-y-1.5 text-sm text-[#132422]">
                         {analysis.langkahLapangan.map((step, i) => (
                           <li key={i} className="flex items-start gap-2">
-                            <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] text-xs font-extrabold bg-[#FACC15] border-2 border-[#111111] font-telemetry shrink-0">
+                            <span className="font-telemetry inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] text-xs font-bold text-[#0D4A45]">
                               {i + 1}
                             </span>
                             <span>{step}</span>
@@ -1191,572 +1833,6 @@ export function CompareClient() {
                 </div>
               </section>
             )}
-
-            {/* 3 Synchronized Overlay Charts */}
-            <section
-              aria-label="Grafik perbandingan 3 sensor"
-              className="brutal-box bg-[#FFFFFF] p-4 sm:p-5 space-y-6"
-            >
-              <div className="flex flex-col gap-3 border-b-2 border-[#111111] pb-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <h2 className="text-lg sm:text-xl font-extrabold text-[#111111]">
-                    Grafik perbandingan tersinkronisasi
-                  </h2>
-                  {compareLoading && (
-                    <span className="text-xs font-bold px-2.5 py-1 border-2 border-[#111111] bg-[#FEF3C7] text-[#92400E] self-start">
-                      Memperbarui grafik...
-                    </span>
-                  )}
-                </div>
-
-                {/* High-contrast color + dash pattern legend */}
-                <div className="flex flex-wrap gap-3">
-                  {entries.map((entry, idx) => {
-                    const style = SERIES_STYLES[idx % SERIES_STYLES.length];
-                    return (
-                      <div
-                        key={entry.station.meta.imei}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 border-2 border-[#111111] bg-[#F5F2EB] text-xs font-bold"
-                      >
-                        <LineSwatch color={style.color} dash={style.dash} />
-                        <span>
-                          {entry.station.meta.pt} · {entry.station.meta.block}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {mergedChartData.length === 0 ? (
-                <div className="border-2 border-[#111111] bg-[#F5F2EB] p-5 text-sm font-semibold text-[#111111]">
-                  Belum ada data sensor pada rentang waktu yang dipilih untuk perangkat ini.
-                </div>
-              ) : (
-                <>
-                  {/* Chart 1: TMAT Overlay */}
-                  <div className="space-y-2">
-                    <h3 className="text-sm sm:text-base font-bold text-[#111111]">
-                      Kedalaman air tanah (cm)
-                    </h3>
-                    <div className="w-full h-[240px] sm:h-[260px] min-w-0">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart
-                          data={mergedChartData}
-                          syncId="compare-sync"
-                          margin={{ top: 12, right: 12, left: -6, bottom: 4 }}
-                        >
-                          <CartesianGrid stroke="#D4D4D8" strokeDasharray="3 3" />
-                          <XAxis
-                            dataKey="timestampIso"
-                            tickFormatter={(_v, idx) =>
-                              mergedChartData[idx]?.shortTick ?? ""
-                            }
-                            minTickGap={36}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                          />
-                          <YAxis
-                            domain={tmatDomain}
-                            tickFormatter={(v) => formatDecimalId(Number(v), 0)}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                            width={48}
-                          />
-                          <Tooltip
-                            content={
-                              <CompareTooltip entries={entries} metricType="tmat" />
-                            }
-                          />
-                          <ReferenceLine
-                            y={-10}
-                            stroke="#1D4ED8"
-                            strokeWidth={2}
-                            strokeDasharray="6 3"
-                            label={{
-                              value: "Batas dangkal -10 cm",
-                              position: "insideTopRight",
-                              fill: "#1D4ED8",
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          />
-                          <ReferenceLine
-                            y={-40}
-                            stroke="#B91C1C"
-                            strokeWidth={2}
-                            strokeDasharray="6 3"
-                            label={{
-                              value: "Batas kering -40 cm",
-                              position: "insideBottomRight",
-                              fill: "#B91C1C",
-                              fontSize: 11,
-                              fontWeight: 700,
-                            }}
-                          />
-                          {entries.map((entry, idx) => {
-                            const style =
-                              SERIES_STYLES[idx % SERIES_STYLES.length];
-                            return (
-                              <Line
-                                key={entry.station.meta.imei}
-                                type="monotone"
-                                dataKey={`tmat_${idx}`}
-                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
-                                stroke={style.color}
-                                strokeWidth={2.5}
-                                strokeDasharray={style.dash}
-                                dot={false}
-                                connectNulls={false}
-                                isAnimationActive={false}
-                                activeDot={{
-                                  r: 5,
-                                  fill: "#FACC15",
-                                  stroke: "#111111",
-                                  strokeWidth: 2,
-                                }}
-                              />
-                            );
-                          })}
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  {/* Chart 2: Rainfall Overlay */}
-                  <div className="space-y-2 border-t-2 border-[#111111] pt-5">
-                    <h3 className="text-sm sm:text-base font-bold text-[#111111]">
-                      Curah hujan per jam (mm)
-                    </h3>
-                    <div className="w-full h-[185px] sm:h-[200px] min-w-0">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart
-                          data={mergedChartData}
-                          syncId="compare-sync"
-                          margin={{ top: 8, right: 12, left: -6, bottom: 4 }}
-                        >
-                          <CartesianGrid stroke="#D4D4D8" strokeDasharray="3 3" />
-                          <XAxis
-                            dataKey="timestampIso"
-                            tickFormatter={(_v, idx) =>
-                              mergedChartData[idx]?.shortTick ?? ""
-                            }
-                            minTickGap={36}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                          />
-                          <YAxis
-                            domain={[0, rainMax]}
-                            tickFormatter={(v) => formatDecimalId(Number(v), 0)}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                            width={48}
-                          />
-                          <Tooltip
-                            content={
-                              <CompareTooltip entries={entries} metricType="rain" />
-                            }
-                          />
-                          {entries.map((entry, idx) => {
-                            const style =
-                              SERIES_STYLES[idx % SERIES_STYLES.length];
-                            return (
-                              <Line
-                                key={entry.station.meta.imei}
-                                type="monotone"
-                                dataKey={`rain_${idx}`}
-                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
-                                stroke={style.color}
-                                strokeWidth={2.5}
-                                strokeDasharray={style.dash}
-                                dot={false}
-                                connectNulls={false}
-                                isAnimationActive={false}
-                                activeDot={{
-                                  r: 5,
-                                  fill: "#FACC15",
-                                  stroke: "#111111",
-                                  strokeWidth: 2,
-                                }}
-                              />
-                            );
-                          })}
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  {/* Chart 3: Soil Moisture Overlay */}
-                  <div className="space-y-2 border-t-2 border-[#111111] pt-5">
-                    <h3 className="text-sm sm:text-base font-bold text-[#111111]">
-                      Kelembaban tanah (%)
-                    </h3>
-                    <div className="w-full h-[185px] sm:h-[200px] min-w-0">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart
-                          data={mergedChartData}
-                          syncId="compare-sync"
-                          margin={{ top: 8, right: 12, left: -6, bottom: 4 }}
-                        >
-                          <CartesianGrid stroke="#D4D4D8" strokeDasharray="3 3" />
-                          <XAxis
-                            dataKey="timestampIso"
-                            tickFormatter={(_v, idx) =>
-                              mergedChartData[idx]?.shortTick ?? ""
-                            }
-                            minTickGap={36}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                          />
-                          <YAxis
-                            domain={[0, 100]}
-                            tickFormatter={(v) => `${v}%`}
-                            tick={{
-                              fontSize: 11,
-                              fill: "#111111",
-                              fontFamily: "var(--font-azeret-mono)",
-                            }}
-                            stroke="#111111"
-                            width={48}
-                          />
-                          <Tooltip
-                            content={
-                              <CompareTooltip entries={entries} metricType="soil" />
-                            }
-                          />
-                          {entries.map((entry, idx) => {
-                            const style =
-                              SERIES_STYLES[idx % SERIES_STYLES.length];
-                            return (
-                              <Line
-                                key={entry.station.meta.imei}
-                                type="monotone"
-                                dataKey={`soil_${idx}`}
-                                name={`${entry.station.meta.pt} ${entry.station.meta.block}`}
-                                stroke={style.color}
-                                strokeWidth={2.5}
-                                strokeDasharray={style.dash}
-                                dot={false}
-                                connectNulls={false}
-                                isAnimationActive={false}
-                                activeDot={{
-                                  r: 5,
-                                  fill: "#FACC15",
-                                  stroke: "#111111",
-                                  strokeWidth: 2,
-                                }}
-                              />
-                            );
-                          })}
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
-
-            {/* Side-by-side Comparison Matrix */}
-            <section
-              aria-label="Tabel matriks perbandingan perangkat"
-              className="brutal-box bg-[#FFFFFF] overflow-hidden"
-            >
-              <div className="p-4 sm:p-5 border-b-2 border-[#111111] bg-[#F5F2EB]">
-                <h2 className="text-lg font-extrabold text-[#111111]">
-                  Matriks perbandingan metrik perangkat
-                </h2>
-              </div>
-
-              {/* Desktop Matrix Table */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b-2 border-[#111111] bg-[#FFFFFF]">
-                      <th className="py-3 px-4 font-extrabold text-[#111111] w-[200px]">
-                        Parameter
-                      </th>
-                      {entries.map((entry, idx) => {
-                        const style = SERIES_STYLES[idx % SERIES_STYLES.length];
-                        return (
-                          <th
-                            key={entry.station.meta.imei}
-                            className="py-3 px-4 font-extrabold text-[#111111]"
-                          >
-                            <div className="flex items-center gap-2 mb-1">
-                              <LineSwatch color={style.color} dash={style.dash} />
-                              <span>
-                                {entry.station.meta.pt} · {entry.station.meta.block}
-                              </span>
-                            </div>
-                            <span className="text-xs font-telemetry font-normal text-[#3F3F46]">
-                              {entry.station.meta.estate} · {entry.station.meta.region}
-                            </span>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#D4D4D8]">
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Status kirim
-                      </td>
-                      {entries.map((e) => (
-                        <td key={e.station.meta.imei} className="py-3 px-4">
-                          <DeliveryStatusBadge status={e.station.status} />
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Zona PP 57/2016
-                      </td>
-                      {entries.map((e) => (
-                        <td key={e.station.meta.imei} className="py-3 px-4">
-                          <TmatZoneBadge zone={e.metrics.zone} />
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        TMAT terkini
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry font-bold"
-                        >
-                          {e.metrics.latestCm !== null
-                            ? `${formatDecimalId(e.metrics.latestCm, 1)} cm`
-                            : "Kosong"}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Tren TMAT periode
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry"
-                        >
-                          {e.metrics.trendPerDayCm !== null
-                            ? `${e.metrics.trendPerDayCm > 0 ? "+" : ""}${formatDecimalId(e.metrics.trendPerDayCm, 1)} cm/hari (${TREND_LABELS[e.metrics.trendDirection]})`
-                            : "Belum ada data"}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Rentang TMAT (min sampai maks)
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry"
-                        >
-                          {e.metrics.minCm !== null && e.metrics.maxCm !== null
-                            ? `${formatDecimalId(e.metrics.minCm, 1)} sampai ${formatDecimalId(e.metrics.maxCm, 1)} cm`
-                            : "Belum ada data"}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Total hujan periode
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry font-bold text-[#1D4ED8]"
-                        >
-                          {formatDecimalId(e.metrics.totalRainMm, 1)} mm ({e.metrics.rainHours} jam)
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Kelembaban tanah terkini
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry font-bold text-[#14532D]"
-                        >
-                          {e.metrics.latestSoilMoisturePct !== null
-                            ? formatPercentId(e.metrics.latestSoilMoisturePct)
-                            : "Kosong"}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Ketersediaan 7 hari
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry"
-                        >
-                          {formatPercentId(e.station.availabilityPct7d)} ({e.station.receivedHours7d}/{e.station.expectedHours7d} jam)
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Status GPS
-                      </td>
-                      {entries.map((e) => (
-                        <td key={e.station.meta.imei} className="py-3 px-4">
-                          <GpsStatusBadge gps={e.station.gps} />
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Anomali periode
-                      </td>
-                      {entries.map((e) => (
-                        <td
-                          key={e.station.meta.imei}
-                          className="py-3 px-4 font-telemetry font-bold"
-                        >
-                          {e.metrics.anomalyCount > 0 ? (
-                            <span className="text-[#B91C1C]">
-                              {e.metrics.anomalyCount} anomali
-                            </span>
-                          ) : (
-                            <span className="text-[#14532D]">Tidak ada</span>
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 font-bold text-[#111111]">
-                        Detail perangkat
-                      </td>
-                      {entries.map((e) => (
-                        <td key={e.station.meta.imei} className="py-3 px-4">
-                          <Link
-                            href={`/perangkat/${encodeURIComponent(e.station.meta.imei)}`}
-                            className="brutal-btn bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15] no-underline"
-                          >
-                            Lihat detail
-                          </Link>
-                        </td>
-                      ))}
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Mobile Stacked Comparison Cards */}
-              <div className="md:hidden divide-y-2 divide-[#111111]">
-                {entries.map((e, idx) => {
-                  const style = SERIES_STYLES[idx % SERIES_STYLES.length];
-                  return (
-                    <article
-                      key={e.station.meta.imei}
-                      className="p-4 space-y-3 bg-[#FFFFFF]"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <LineSwatch color={style.color} dash={style.dash} />
-                          <h3 className="text-base font-extrabold text-[#111111]">
-                            {e.station.meta.pt} · {e.station.meta.estate} ·{" "}
-                            {e.station.meta.block}
-                          </h3>
-                        </div>
-                        <p className="text-xs font-telemetry text-[#3F3F46]">
-                          {e.station.meta.region} · {e.station.meta.imei}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        <DeliveryStatusBadge status={e.station.status} />
-                        <TmatZoneBadge zone={e.metrics.zone} />
-                        <GpsStatusBadge gps={e.station.gps} />
-                      </div>
-
-                      <dl className="grid grid-cols-2 gap-3 text-xs pt-1">
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">TMAT terkini</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#111111]">
-                            {e.metrics.latestCm !== null
-                              ? `${formatDecimalId(e.metrics.latestCm, 1)} cm`
-                              : "Kosong"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">Tren periode</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#111111]">
-                            {e.metrics.trendPerDayCm !== null
-                              ? `${e.metrics.trendPerDayCm > 0 ? "+" : ""}${formatDecimalId(e.metrics.trendPerDayCm, 1)} cm/hari`
-                              : "Kosong"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">Hujan periode</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#1D4ED8]">
-                            {formatDecimalId(e.metrics.totalRainMm, 1)} mm
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">Kelembaban</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#14532D]">
-                            {e.metrics.latestSoilMoisturePct !== null
-                              ? formatPercentId(e.metrics.latestSoilMoisturePct)
-                              : "Kosong"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">Ketersediaan 7 hari</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#111111]">
-                            {formatPercentId(e.station.availabilityPct7d)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[#3F3F46] font-semibold">Anomali</dt>
-                          <dd className="font-telemetry font-bold text-sm text-[#111111]">
-                            {e.metrics.anomalyCount > 0
-                              ? `${e.metrics.anomalyCount} anomali`
-                              : "Tidak ada"}
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <Link
-                        href={`/perangkat/${encodeURIComponent(e.station.meta.imei)}`}
-                        className="brutal-btn w-full bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15] no-underline"
-                      >
-                        Lihat detail perangkat
-                      </Link>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
           </div>
         )}
       </main>

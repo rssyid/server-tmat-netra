@@ -296,6 +296,52 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     expect(clean).toContain("dan baterai");
   });
 
+  it("sanitizePlainIndonesian converts spelled-out Indonesian count words to numeric digits while keeping idioms intact", () => {
+    const input =
+      "Sebanyak dua alat tidak kirim selama tiga hari, lima puluh tujuh stasiun dipantau dua puluh empat jam dan satu satelit. Salah satu blok tetap dipantau rutin dua kali.";
+    const clean = sanitizePlainIndonesian(input);
+    expect(clean).toBe(
+      "Sebanyak 2 alat tidak kirim selama 3 hari, 57 stasiun dipantau 24 jam dan 1 satelit. Salah satu blok tetap dipantau rutin 2 kali."
+    );
+  });
+
+  it("passes explicit numeric-digit instructions in Gemini systemInstruction and prompt contents", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "dummy-test-key";
+    try {
+      const checkMs = new Date("2026-12-15T10:00:00+07:00").getTime();
+      const series = [makePoint("2026-12-15T09:00:00+07:00")];
+      const summary = buildStationSummary(BASE_META, series, null, "7d", checkMs);
+      const overview = buildOverviewPayload([summary], checkMs);
+
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          ringkasanUtama: "Sebanyak dua alat perlu dicek selama tujuh hari.",
+          analisisHidrologi: "TMAT -25,0 cm aman.",
+          catatanPerangkat: "1 stasiun aktif.",
+          langkahLapangan: ["Periksa dua blok prioritas."],
+        }),
+      });
+
+      const res = await generateOverviewAnalysis(overview, { forceRefresh: true });
+      const callArg = generateContentMock.mock.calls[0]?.[0] as {
+        contents?: string;
+        config?: { systemInstruction?: string };
+      };
+      expect(callArg.config?.systemInstruction).toContain("digit numerik");
+      expect(callArg.contents).toContain("digit numerik");
+      expect(res.analysis.ringkasanUtama).toContain("2 alat");
+      expect(res.analysis.ringkasanUtama).toContain("7 hari");
+      expect(res.analysis.langkahLapangan[0]).toContain("2 blok");
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.GEMINI_API_KEY = prevKey;
+      } else {
+        delete process.env.GEMINI_API_KEY;
+      }
+    }
+  });
+
   it("falls back to rule-based PlainAnalysisResult without em dashes when GEMINI_API_KEY is missing", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;

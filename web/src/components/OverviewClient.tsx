@@ -2,7 +2,15 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import type {
   DeliveryStatus,
   OverviewPayload,
@@ -15,23 +23,32 @@ import {
   formatPercentId,
   formatTimeId,
 } from "@/lib/format-id";
-import { Navbar } from "./Navbar";
-import { DeliveryStatusBadge } from "./StatusBadge";
-import { PtSummaryTable } from "./PtSummaryTable";
 import {
+  buildDetailHref,
+  countActiveFilters,
   DEFAULT_DIRECTORY_FILTERS,
+  filterAndSortStations,
+  parseOverviewSearchParams,
+  serializeOverviewSearchParams,
   type DirectoryFilters,
-  StationDirectory,
-} from "./StationDirectory";
+  type OverviewTab,
+  type SortOption,
+} from "@/lib/url-state";
+import { CompareDock } from "./CompareDock";
+import { Navbar } from "./Navbar";
+import { PtSummaryTable } from "./PtSummaryTable";
+import { StationDirectory } from "./StationDirectory";
+import { DeliveryStatusBadge } from "./StatusBadge";
+import { TmatDepthScale } from "./TmatDepthScale";
 
 const StationMap = dynamic(
   () => import("./StationMap").then((mod) => mod.StationMap),
   {
     ssr: false,
     loading: () => (
-      <div className="brutal-box p-4 sm:p-5">
-        <div className="mb-3 h-6 w-56 animate-pulse border border-[#111111] bg-[#E7E2D6]" />
-        <div className="h-[340px] w-full animate-pulse border-2 border-[#111111] bg-[#E7E2D6] sm:h-[420px]" />
+      <div className="survey-panel p-4 sm:p-5">
+        <div className="mb-3 h-6 w-56 animate-pulse rounded-[4px] bg-[#EDF1EE]" />
+        <div className="h-[360px] w-full animate-pulse rounded-[6px] border border-[#C9D3CE] bg-[#EDF1EE] sm:h-[440px]" />
       </div>
     ),
   }
@@ -96,46 +113,65 @@ function buildClientFallbackAnalysis(
 
 function OverviewSkeleton() {
   return (
-    <div className="space-y-6" aria-busy="true" aria-label="Memuat data pantauan">
-      <div className="border-[3px] border-[#111111] bg-[#FFFFFF] p-5 shadow-[4px_4px_0px_#111111]">
-        <div className="h-6 w-64 animate-pulse bg-[#E7E2D6]" />
+    <div className="space-y-4" aria-busy="true" aria-label="Memuat data pantauan">
+      <div className="survey-panel p-4 sm:p-5">
+        <div className="h-5 w-56 animate-pulse rounded-[4px] bg-[#EDF1EE]" />
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="h-32 animate-pulse border-2 border-[#111111] bg-[#F5F2EB]" />
-          <div className="h-32 animate-pulse border-2 border-[#111111] bg-[#F5F2EB]" />
+          <div className="h-28 animate-pulse rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4]" />
+          <div className="h-28 animate-pulse rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4]" />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="brutal-box p-5 lg:col-span-7">
-          <div className="h-6 w-48 animate-pulse bg-[#E7E2D6]" />
-          <div className="mt-4 space-y-2">
-            <div className="h-4 w-full animate-pulse bg-[#F5F2EB]" />
-            <div className="h-4 w-5/6 animate-pulse bg-[#F5F2EB]" />
-            <div className="h-4 w-4/6 animate-pulse bg-[#F5F2EB]" />
-          </div>
-        </div>
-        <div className="brutal-box p-5 lg:col-span-5">
-          <div className="h-6 w-48 animate-pulse bg-[#E7E2D6]" />
-          <div className="mt-4 space-y-3">
-            <div className="h-11 w-full animate-pulse bg-[#F5F2EB]" />
-            <div className="h-11 w-full animate-pulse bg-[#F5F2EB]" />
-            <div className="h-11 w-full animate-pulse bg-[#F5F2EB]" />
-          </div>
-        </div>
+      <div className="survey-panel p-4">
+        <div className="h-11 w-full animate-pulse rounded-[4px] bg-[#EDF1EE]" />
       </div>
 
-      <div className="brutal-box p-5">
-        <div className="h-[360px] w-full animate-pulse border-2 border-[#111111] bg-[#E7E2D6]" />
+      <div className="survey-panel p-5">
+        <div className="h-[320px] w-full animate-pulse rounded-[4px] bg-[#EDF1EE]" />
       </div>
     </div>
   );
 }
+
+const OVERVIEW_TABS: { id: OverviewTab; label: string }[] = [
+  { id: "daftar", label: "Daftar perangkat" },
+  { id: "peta", label: "Peta sebaran" },
+  { id: "rekap", label: "Rekap PT" },
+];
 
 export function OverviewClient({
   initialData = null,
 }: {
   initialData?: OverviewPayload | null;
 }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialUrlState = useMemo(
+    () => parseOverviewSearchParams(searchParams),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [tab, setTab] = useState<OverviewTab>(initialUrlState.tab);
+  const [filters, setFilters] = useState<DirectoryFilters>(
+    initialUrlState.filters
+  );
+  const [compareImeis, setCompareImeis] = useState<string[]>(
+    initialUrlState.compareImeis
+  );
+  const [isAnalysisExpanded, setIsAnalysisExpanded] = useState<boolean>(false);
+  const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState<boolean>(false);
+  const [compareNotice, setCompareNotice] = useState<string | null>(null);
+
+  const lastSerializedRef = useRef<string>(
+    serializeOverviewSearchParams(initialUrlState)
+  );
+  const tabRefs = useRef<Record<OverviewTab, HTMLButtonElement | null>>({
+    daftar: null,
+    peta: null,
+    rekap: null,
+  });
+
   const [payload, setPayload] = useState<OverviewPayload | null>(initialData);
   const [loading, setLoading] = useState<boolean>(initialData === null);
   const [error, setError] = useState<string | null>(null);
@@ -155,8 +191,102 @@ export function OverviewClient({
     message: string;
   } | null>(null);
 
-  const [filters, setFilters] = useState<DirectoryFilters>(
-    DEFAULT_DIRECTORY_FILTERS
+  // Sync when URL changes externally (browser back/forward)
+  const searchParamsStr = searchParams.toString();
+  useEffect(() => {
+    const parsed = parseOverviewSearchParams(searchParams);
+    const canonical = serializeOverviewSearchParams(parsed);
+    if (canonical !== lastSerializedRef.current) {
+      lastSerializedRef.current = canonical;
+      setTab(parsed.tab);
+      setFilters(parsed.filters);
+      setCompareImeis(parsed.compareImeis);
+    }
+  }, [searchParams, searchParamsStr]);
+
+  const commitUrlState = useCallback(
+    (
+      nextTab: OverviewTab,
+      nextFilters: DirectoryFilters,
+      nextCompare: string[]
+    ) => {
+      const qs = serializeOverviewSearchParams({
+        tab: nextTab,
+        filters: nextFilters,
+        compareImeis: nextCompare,
+      });
+      if (qs === lastSerializedRef.current) return;
+      lastSerializedRef.current = qs;
+      router.replace(qs ? `/?${qs}` : "/", { scroll: false });
+    },
+    [router]
+  );
+
+  const updateTab = useCallback(
+    (nextTab: OverviewTab) => {
+      setTab(nextTab);
+      commitUrlState(nextTab, filters, compareImeis);
+    },
+    [commitUrlState, filters, compareImeis]
+  );
+
+  const updateFilters = useCallback(
+    (nextFilters: DirectoryFilters) => {
+      setFilters(nextFilters);
+      commitUrlState(tab, nextFilters, compareImeis);
+    },
+    [commitUrlState, tab, compareImeis]
+  );
+
+  const updateFilterField = useCallback(
+    <K extends keyof DirectoryFilters>(key: K, value: DirectoryFilters[K]) => {
+      const next = { ...filters, [key]: value };
+      updateFilters(next);
+    },
+    [filters, updateFilters]
+  );
+
+  const resetFilters = useCallback(() => {
+    setFilters(DEFAULT_DIRECTORY_FILTERS);
+    commitUrlState(tab, DEFAULT_DIRECTORY_FILTERS, compareImeis);
+  }, [commitUrlState, tab, compareImeis]);
+
+  const toggleCompareImei = useCallback(
+    (imei: string) => {
+      setCompareNotice(null);
+      if (compareImeis.includes(imei)) {
+        const next = compareImeis.filter((item) => item !== imei);
+        setCompareImeis(next);
+        commitUrlState(tab, filters, next);
+        return;
+      }
+      if (compareImeis.length >= 4) {
+        setCompareNotice(
+          "Maksimal 4 alat dapat dipilih untuk perbandingan. Hapus salah satu dari baki di bawah terlebih dahulu."
+        );
+        return;
+      }
+      const next = [...compareImeis, imei];
+      setCompareImeis(next);
+      commitUrlState(tab, filters, next);
+    },
+    [compareImeis, commitUrlState, tab, filters]
+  );
+
+  const clearCompare = useCallback(() => {
+    setCompareNotice(null);
+    setCompareImeis([]);
+    commitUrlState(tab, filters, []);
+  }, [commitUrlState, tab, filters]);
+
+  const currentOverviewQuery = useMemo(
+    () =>
+      serializeOverviewSearchParams({
+        tab,
+        filters,
+        compareImeis,
+      }),
+    [tab, filters, compareImeis]
   );
 
   useEffect(() => {
@@ -167,79 +297,76 @@ export function OverviewClient({
     return () => window.clearInterval(timer);
   }, [cooldownSec]);
 
-  const fetchAnalysis = useCallback(
-    async (forceRefresh = false) => {
-      if (forceRefresh) {
-        setIsRegenerating(true);
-        setRegenerateFeedback(null);
-      } else {
-        setIsAnalyzing(true);
+  const fetchAnalysis = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) {
+      setIsRegenerating(true);
+      setRegenerateFeedback(null);
+    } else {
+      setIsAnalyzing(true);
+    }
+    setAnalysisError(null);
+    try {
+      const res = await fetch("/api/analysis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "overview",
+          range: "7d",
+          forceRefresh,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Status ${res.status}`);
       }
-      setAnalysisError(null);
-      try {
-        const res = await fetch("/api/analysis", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "overview",
-            range: "7d",
-            forceRefresh,
-          }),
-        });
-        if (!res.ok) {
-          throw new Error(`Status ${res.status}`);
-        }
-        const data = (await res.json()) as {
-          ok?: boolean;
-          analysis?: PlainAnalysisResult;
-          error?: string;
-        };
-        if (data.ok && data.analysis) {
-          setAnalysis(data.analysis);
-          if (forceRefresh) {
-            if (data.analysis.source === "gemini") {
-              setRegenerateFeedback({
-                kind: "success",
-                message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-flash-lite-latest"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
-              });
-            } else {
-              setRegenerateFeedback({
-                kind: "fallback",
-                message: `Gagal memakai AI (${data.analysis.fallbackReason || "layanan tidak merespons"}). Analisis diperbarui dengan aturan otomatis.`,
-              });
-            }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        analysis?: PlainAnalysisResult;
+        error?: string;
+      };
+      if (data.ok && data.analysis) {
+        setAnalysis(data.analysis);
+        if (forceRefresh) {
+          if (data.analysis.source === "gemini") {
+            setRegenerateFeedback({
+              kind: "success",
+              message: `Berhasil: analisis diperbarui oleh AI (${data.analysis.model || "gemini-flash-lite-latest"}) pada ${formatTimeId(data.analysis.generatedAtIso)}.`,
+            });
+          } else {
+            setRegenerateFeedback({
+              kind: "fallback",
+              message: `Gagal memakai AI (${data.analysis.fallbackReason || "layanan tidak merespons"}). Analisis diperbarui dengan aturan otomatis.`,
+            });
           }
-        } else if (forceRefresh) {
-          setRegenerateFeedback({
-            kind: "error",
-            message:
-              "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
-          });
-        } else if (data.error) {
-          setAnalysisError(data.error);
         }
-      } catch {
-        if (forceRefresh) {
-          setRegenerateFeedback({
-            kind: "error",
-            message:
-              "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
-          });
-        } else {
-          setAnalysisError(
-            "Analisis otomatis belum tersedia saat ini. Menampilkan ringkasan berbasis aturan."
-          );
-        }
-      } finally {
-        if (forceRefresh) {
-          setIsRegenerating(false);
-        } else {
-          setIsAnalyzing(false);
-        }
+      } else if (forceRefresh) {
+        setRegenerateFeedback({
+          kind: "error",
+          message:
+            "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+        });
+      } else if (data.error) {
+        setAnalysisError(data.error);
       }
-    },
-    []
-  );
+    } catch {
+      if (forceRefresh) {
+        setRegenerateFeedback({
+          kind: "error",
+          message:
+            "Gagal membuat ulang analisis. Periksa koneksi lalu coba lagi.",
+        });
+      } else {
+        setAnalysisError(
+          "Analisis otomatis belum tersedia saat ini. Menampilkan ringkasan berbasis aturan."
+        );
+      }
+    } finally {
+      if (forceRefresh) {
+        setIsRegenerating(false);
+      } else {
+        setIsAnalyzing(false);
+      }
+    }
+  }, []);
 
   const fetchOverview = useCallback(async () => {
     setLoading(true);
@@ -321,71 +448,188 @@ export function OverviewClient({
     });
   }, [payload]);
 
-  const scrollToDirectory = () => {
-    const el = document.getElementById("direktori-stasiun");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
+  const stationMap = useMemo(() => {
+    const map = new Map<string, StationSummary>();
+    if (!payload) return map;
+    for (const s of payload.stations) {
+      map.set(s.meta.imei, s);
     }
-  };
+    return map;
+  }, [payload]);
 
-  const handleFilterByStatus = (status: DeliveryStatus) => {
-    setFilters((prev) => ({
-      ...prev,
-      status: prev.status === status ? "Semua" : status,
-    }));
-    scrollToDirectory();
-  };
-
-  const handleFilterByZone = (zone: TmatZone) => {
-    setFilters((prev) => ({
-      ...prev,
-      zone: prev.zone === zone ? "Semua" : zone,
-    }));
-    scrollToDirectory();
-  };
-
-  const handleFilterByPt = (pt: string) => {
-    setFilters((prev) => ({
-      ...prev,
-      pt,
-    }));
-    if (pt !== "Semua") {
-      scrollToDirectory();
-    }
-  };
-
-  const mapStations = useMemo(() => {
+  const regionOptions = useMemo(() => {
     if (!payload) return [];
-    if (filters.pt === "Semua") return payload.stations;
-    return payload.stations.filter((s) => s.meta.pt === filters.pt);
-  }, [payload, filters.pt]);
+    const set = new Set<string>();
+    for (const s of payload.stations) {
+      if (s.meta.region) set.add(s.meta.region);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "id"));
+  }, [payload]);
+
+  const ptOptions = useMemo(() => {
+    if (!payload) return [];
+    const set = new Set<string>();
+    for (const s of payload.stations) {
+      if (s.meta.pt) set.add(s.meta.pt);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "id"));
+  }, [payload]);
+
+  const filteredStations = useMemo(() => {
+    if (!payload) return [];
+    return filterAndSortStations(payload.stations, filters);
+  }, [payload, filters]);
+
+  const activeFilterCount = useMemo(
+    () => countActiveFilters(filters),
+    [filters]
+  );
+
+  const handleToggleStatusChip = (status: DeliveryStatus) => {
+    const nextStatus = filters.status === status ? "Semua" : status;
+    updateFilterField("status", nextStatus);
+  };
+
+  const handleToggleZoneChip = (zone: TmatZone) => {
+    const nextZone = filters.zone === zone ? "Semua" : zone;
+    updateFilterField("zone", nextZone);
+  };
+
+  const handleViewPtInWorkspace = (pt: string, targetTab: OverviewTab) => {
+    const nextPt = filters.pt === pt && tab === targetTab ? "Semua" : pt;
+    const nextFilters = { ...filters, pt: nextPt };
+    setFilters(nextFilters);
+    setTab(targetTab);
+    commitUrlState(targetTab, nextFilters, compareImeis);
+  };
+
+  const handleTabKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number
+  ) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const dir = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx =
+      (currentIndex + dir + OVERVIEW_TABS.length) % OVERVIEW_TABS.length;
+    const nextTab = OVERVIEW_TABS[nextIdx].id;
+    updateTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
 
   return (
-    <div className="min-h-screen bg-[#F5F2EB] text-[#111111]">
+    <div className="min-h-screen bg-[#F6F7F4] text-[#132422]">
       <Navbar
         lastCheckedWib={payload?.generatedAtWibLabel}
         onRefresh={handleRefresh}
         isRefreshing={isRefreshing}
         cooldownSec={cooldownSec}
+        compareCount={compareImeis.length}
       />
 
       <main
         id="main-content"
-        className="mx-auto w-full max-w-7xl space-y-6 px-3 py-5 sm:px-6 sm:py-7"
+        className={`mx-auto w-full max-w-7xl space-y-4 px-3 py-4 sm:px-6 sm:py-6 ${
+          compareImeis.length > 0 ? "pb-44 sm:pb-32" : ""
+        }`}
       >
-        <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-extrabold tracking-tight text-[#111111] sm:text-3xl">
-            Pantauan operasional TMAT KPN
-          </h1>
-          <p className="max-w-3xl text-sm text-[#3F3F46] sm:text-base">
-            Pemantauan pengiriman data 57 stasiun tinggi muka air tanah, curah hujan, kelembaban tanah, dan lokasi GPS di Kalimantan Barat dan Riau.
-          </p>
+        {/* Page Heading + Clickable Operational Summary Strip */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <h1 className="text-xl font-bold text-[#132422] sm:text-2xl">
+              Pantauan operasional TMAT KPN
+            </h1>
+            <p className="mt-0.5 text-sm text-[#435350]">
+              Pemantauan {payload ? payload.totals.total : 57} stasiun tinggi muka air tanah, curah hujan, kelembaban tanah, dan GPS di Kalimantan Barat dan Riau.
+            </p>
+          </div>
+
+          {payload && (
+            <div
+              role="group"
+              aria-label="Ringkasan dan pintasan saring status"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <button
+                type="button"
+                onClick={() => handleToggleStatusChip("Tidak kirim")}
+                aria-pressed={filters.status === "Tidak kirim"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  filters.status === "Tidak kirim"
+                    ? "border-[#B42318] bg-[#B42318] text-[#FFFFFF]"
+                    : "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018] hover:border-[#B42318]"
+                }`}
+              >
+                <span className="font-telemetry font-bold">
+                  {payload.totals.tidakKirim}
+                </span>
+                <span>Tidak kirim</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleStatusChip("Terlambat")}
+                aria-pressed={filters.status === "Terlambat"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  filters.status === "Terlambat"
+                    ? "border-[#92400E] bg-[#92400E] text-[#FFFFFF]"
+                    : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E] hover:border-[#92400E]"
+                }`}
+              >
+                <span className="font-telemetry font-bold">
+                  {payload.totals.terlambat}
+                </span>
+                <span>Terlambat</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleStatusChip("Aktif")}
+                aria-pressed={filters.status === "Aktif"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  filters.status === "Aktif"
+                    ? "border-[#166534] bg-[#166534] text-[#FFFFFF]"
+                    : "border-[#A7DFBE] bg-[#ECFDF5] text-[#166534] hover:border-[#166534]"
+                }`}
+              >
+                <span className="font-telemetry font-bold">
+                  {payload.totals.aktif}
+                </span>
+                <span>Aktif</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleZoneChip("Kering")}
+                aria-pressed={filters.zone === "Kering"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  filters.zone === "Kering"
+                    ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                    : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422] hover:bg-[#EDF1EE]"
+                }`}
+              >
+                <span className="font-telemetry font-bold">
+                  {payload.totals.dryCount}
+                </span>
+                <span>Blok kering</span>
+              </button>
+
+              <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#435350]">
+                <span>Rata-rata TMAT</span>
+                <strong className="font-telemetry text-[#132422]">
+                  {payload.totals.avgTmatCm !== null
+                    ? `${formatDecimalId(payload.totals.avgTmatCm, 1)} cm`
+                    : "Kosong"}
+                </strong>
+              </span>
+            </div>
+          )}
         </div>
 
         {payload?.stale && (
           <div
             role="status"
-            className="border-2 border-[#111111] bg-[#FEF3C7] px-4 py-3 text-sm font-bold text-[#78350F] shadow-[3px_3px_0px_#111111]"
+            className="rounded-[6px] border border-[#E7C27B] bg-[#FEF3C7] px-4 py-3 text-sm font-semibold text-[#92400E]"
           >
             Server Netra360 sedang lambat. Halaman menampilkan data tersimpan terakhir pada {payload.generatedAtWibLabel}.
           </div>
@@ -394,20 +638,36 @@ export function OverviewClient({
         {error && (
           <div
             role="alert"
-            className="flex flex-col gap-3 border-[3px] border-[#111111] bg-[#FEE2E2] p-4 text-[#7F1D1D] shadow-[4px_4px_0px_#111111] sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-[6px] border border-[#F5B8B4] bg-[#FEF2F2] p-4 text-[#912018] sm:flex-row sm:items-center sm:justify-between"
           >
             <div>
-              <p className="text-base font-extrabold text-[#991B1B]">
+              <p className="text-base font-bold text-[#912018]">
                 Gagal memuat data pantauan
               </p>
-              <p className="mt-1 text-sm text-[#7F1D1D]">{error}</p>
+              <p className="mt-1 text-sm text-[#912018]">{error}</p>
             </div>
             <button
               type="button"
               onClick={() => void fetchOverview()}
-              className="brutal-btn shrink-0 bg-[#FACC15] text-[#111111]"
+              className="btn-danger shrink-0"
             >
               Coba lagi
+            </button>
+          </div>
+        )}
+
+        {compareNotice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-[6px] border border-[#E7C27B] bg-[#FEF3C7] px-4 py-2.5 text-xs font-semibold text-[#92400E] sm:text-sm"
+          >
+            <span>{compareNotice}</span>
+            <button
+              type="button"
+              onClick={() => setCompareNotice(null)}
+              className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs"
+            >
+              Tutup
             </button>
           </div>
         )}
@@ -416,96 +676,99 @@ export function OverviewClient({
           <OverviewSkeleton />
         ) : payload ? (
           <>
-            {/* 1. Pita Prioritas Alat Bermasalah */}
+            {/* LAPIS 1: Pita Triage Alat Bermasalah + Ringkasan Analisis AI Lipat */}
             {problemStations.length === 0 ? (
               <section
                 aria-labelledby="heading-prioritas-aman"
-                className="border-[3px] border-[#111111] bg-[#DCFCE7] p-5 shadow-[4px_4px_0px_#111111]"
+                className="rounded-[6px] border border-[#A7DFBE] bg-[#ECFDF5] p-4"
               >
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2
                       id="heading-prioritas-aman"
-                      className="text-xl font-extrabold text-[#14532D]"
+                      className="text-base font-bold text-[#166534] sm:text-lg"
                     >
                       Semua {payload.totals.total} alat aktif mengirim data
                     </h2>
-                    <p className="mt-1 text-sm font-medium text-[#14532D]">
+                    <p className="mt-0.5 text-sm text-[#166534]">
                       Tidak ada alat yang terlambat atau berhenti kirim pada pembaruan {payload.generatedAtWibLabel}.
                     </p>
                   </div>
-                  <span className="inline-flex min-h-[44px] items-center border-2 border-[#111111] bg-[#FFFFFF] px-4 py-2 text-sm font-bold text-[#14532D]">
-                    Status lapangan normal
+                  <span className="inline-flex min-h-[36px] shrink-0 items-center rounded-[4px] border border-[#A7DFBE] bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#166534]">
+                    Ketersediaan 7 hari: {formatPercentId(payload.totals.avgAvailabilityPct7d)}
                   </span>
                 </div>
               </section>
             ) : (
               <section
                 aria-labelledby="heading-prioritas-masalah"
-                className={`border-[3px] border-[#111111] p-4 shadow-[4px_4px_0px_#111111] sm:p-5 ${
+                className={`rounded-[6px] border p-3.5 sm:p-4 ${
                   payload.totals.tidakKirim > 0
-                    ? "bg-[#FEE2E2]"
-                    : "bg-[#FEF3C7]"
+                    ? "border-[#F5B8B4] bg-[#FEF2F2]"
+                    : "border-[#E7C27B] bg-[#FEF3C7]"
                 }`}
               >
-                <div className="mb-4 flex flex-col gap-2 border-b-2 border-[#111111] pb-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mb-3 flex flex-col gap-2 border-b border-[#C9D3CE] pb-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2
                       id="heading-prioritas-masalah"
-                      className={`text-xl font-extrabold ${
+                      className={`text-base font-bold sm:text-lg ${
                         payload.totals.tidakKirim > 0
-                          ? "text-[#991B1B]"
+                          ? "text-[#912018]"
                           : "text-[#92400E]"
                       }`}
                     >
                       Perlu tindakan: {problemStations.length} dari {payload.totals.total} alat bermasalah
                     </h2>
                     <p
-                      className={`mt-1 text-sm font-semibold ${
+                      className={`mt-0.5 text-xs font-medium sm:text-sm ${
                         payload.totals.tidakKirim > 0
-                          ? "text-[#7F1D1D]"
-                          : "text-[#78350F]"
+                          ? "text-[#912018]"
+                          : "text-[#92400E]"
                       }`}
                     >
-                      {payload.totals.tidakKirim} alat berstatus Tidak kirim dan {payload.totals.terlambat} alat berstatus Terlambat. Periksa baterai, panel surya, atau sinyal seluler di blok berikut.
+                      {payload.totals.tidakKirim} alat Tidak kirim dan {payload.totals.terlambat} alat Terlambat. Periksa baterai, panel surya, atau sinyal di blok berikut.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      setFilters((prev) => ({
-                        ...prev,
-                        status:
-                          payload.totals.tidakKirim > 0
-                            ? "Tidak kirim"
-                            : "Terlambat",
-                      }));
-                      scrollToDirectory();
+                      const targetStatus =
+                        payload.totals.tidakKirim > 0
+                          ? "Tidak kirim"
+                          : "Terlambat";
+                      const nextFilters = { ...filters, status: targetStatus };
+                      setFilters(nextFilters);
+                      setTab("daftar");
+                      commitUrlState("daftar", nextFilters, compareImeis);
                     }}
-                    className="brutal-btn shrink-0 bg-[#FFFFFF] text-[#111111]"
+                    className="btn-secondary shrink-0 text-xs sm:text-sm"
                   >
-                    Saring di tabel bawah
+                    Tampilkan hanya di daftar
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {problemStations.map((station) => {
                     const isOffline = station.status === "Tidak kirim";
+                    const isSelectedCompare = compareImeis.includes(
+                      station.meta.imei
+                    );
 
                     return (
                       <article
                         key={station.meta.imei}
-                        className="flex flex-col justify-between border-2 border-[#111111] bg-[#FFFFFF] p-4 shadow-[3px_3px_0px_#111111]"
+                        className="flex flex-col justify-between rounded-[6px] border border-[#C9D3CE] bg-[#FFFFFF] p-3.5"
                       >
                         <div>
                           <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                              <h3 className="text-base font-extrabold text-[#111111] sm:text-lg">
+                            <div className="min-w-0">
+                              <h3 className="font-[family-name:var(--font-archivo)] text-base font-bold text-[#132422]">
                                 {station.meta.pt} · {station.meta.estate} · {station.meta.block}
                               </h3>
-                              <p className="mt-0.5 text-xs font-medium text-[#3F3F46]">
+                              <p className="mt-0.5 text-xs text-[#435350]">
                                 {station.meta.region} · IMEI{" "}
-                                <span className="font-telemetry font-semibold text-[#111111]">
+                                <span className="font-telemetry font-medium text-[#132422]">
                                   {station.meta.imei}
                                 </span>
                               </p>
@@ -513,74 +776,86 @@ export function OverviewClient({
                             <DeliveryStatusBadge status={station.status} />
                           </div>
 
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
                             <span
-                              className={`border-2 border-[#111111] px-2.5 py-1 text-sm font-extrabold ${
+                              className={`rounded-[4px] border px-2 py-0.5 font-semibold ${
                                 isOffline
-                                  ? "bg-[#FEE2E2] text-[#991B1B]"
-                                  : "bg-[#FEF3C7] text-[#92400E]"
+                                  ? "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
+                                  : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                               }`}
                             >
                               {station.durationText}
                             </span>
-                            <span
-                              className={`border-2 border-[#111111] px-2.5 py-1 text-xs font-bold ${
-                                isOffline
-                                  ? "bg-[#FEF2F2] text-[#7F1D1D]"
-                                  : "bg-[#FFFBEB] text-[#78350F]"
-                              }`}
-                            >
+                            <span className="rounded-[4px] border border-[#C9D3CE] bg-[#EDF1EE] px-2 py-0.5 font-medium text-[#132422]">
                               {station.changeLabel}
+                            </span>
+                            <span className="font-telemetry text-[#435350]">
+                              Terakhir: {station.lastTimestampWibLabel}
                             </span>
                           </div>
 
-                          <p className="mt-2.5 text-xs text-[#3F3F46]">
-                            Data terakhir masuk:{" "}
-                            <span className="font-telemetry font-bold text-[#111111]">
-                              {station.lastTimestampWibLabel}
-                            </span>
-                          </p>
-
-                          <div className="mt-3 grid grid-cols-3 gap-2 border-2 border-[#111111] bg-[#F5F2EB] p-2.5 text-xs">
+                          <div className="mt-3 grid grid-cols-3 gap-2 rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] p-2.5 text-xs">
                             <div>
-                              <div className="text-[#3F3F46]">TMAT</div>
-                              <div className="font-telemetry font-extrabold text-[#111111]">
+                              <div className="text-[#435350]">TMAT</div>
+                              <div className="font-telemetry font-bold text-[#132422]">
                                 {station.lastValueCm !== null
                                   ? `${formatDecimalId(station.lastValueCm, 1)} cm`
                                   : "Kosong"}
                               </div>
                             </div>
                             <div>
-                              <div className="text-[#3F3F46]">Hujan 24 jam</div>
-                              <div className="font-telemetry font-extrabold text-[#111111]">
+                              <div className="text-[#435350]">Hujan 24 jam</div>
+                              <div className="font-telemetry font-bold text-[#165B8C]">
                                 {formatDecimalId(station.rain24hMm, 1)} mm
                               </div>
                             </div>
                             <div>
-                              <div className="text-[#3F3F46]">Kelembaban</div>
-                              <div className="font-telemetry font-extrabold text-[#111111]">
+                              <div className="text-[#435350]">Kelembaban</div>
+                              <div className="font-telemetry font-bold text-[#166534]">
                                 {station.lastSoilMoisturePct !== null
                                   ? formatPercentId(station.lastSoilMoisturePct)
                                   : "Kosong"}
                               </div>
                             </div>
+                            <div className="col-span-3 pt-1">
+                              <TmatDepthScale
+                                valueCm={station.lastValueCm}
+                                zone={station.tmatZone}
+                                size="compact"
+                              />
+                            </div>
                           </div>
                         </div>
 
-                        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                        <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                           <Link
-                            href={`/perangkat/${encodeURIComponent(station.meta.imei)}`}
-                            className="brutal-btn flex-1 bg-[#FACC15] text-[#111111] no-underline hover:bg-[#FDE047]"
+                            href={buildDetailHref(
+                              station.meta.imei,
+                              currentOverviewQuery
+                            )}
+                            className="btn-primary col-span-2 whitespace-nowrap text-xs sm:flex-1 sm:text-sm"
                           >
-                            Lihat analisis alat
+                            Lihat detail
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => toggleCompareImei(station.meta.imei)}
+                            aria-pressed={isSelectedCompare}
+                            className={`btn-secondary whitespace-nowrap text-xs sm:text-sm ${
+                              isSelectedCompare
+                                ? "border-[#0D4A45] bg-[#E6F2F0] text-[#0D4A45]"
+                                : ""
+                            }`}
+                          >
+                            {isSelectedCompare ? "Terpilih" : "+ Bandingkan"}
+                          </button>
                           <a
                             href={station.meta.singleViewUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="brutal-btn flex-1 bg-[#FFFFFF] text-[#111111] no-underline hover:bg-[#F5F2EB]"
+                            className="btn-secondary whitespace-nowrap text-xs sm:text-sm"
                           >
-                            Buka Netra360
+                            Netra360
                           </a>
                         </div>
                       </article>
@@ -590,325 +865,557 @@ export function OverviewClient({
               </section>
             )}
 
-            {/* 2. Papan Ringkasan Operasional dan Hidrologi (Grid asimetris) */}
-            <section
-              aria-label="Ringkasan operasional dan hidrologi"
-              className="grid grid-cols-1 gap-6 lg:grid-cols-12"
-            >
-              {/* Kiri: Analisis kondisi harian */}
-              <div className="brutal-box flex min-w-0 flex-col justify-between p-4 sm:p-5 lg:col-span-7">
-                <div>
-                  <div className="flex flex-col gap-3 border-b-2 border-[#111111] pb-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-xl font-extrabold text-[#111111]">
-                        Analisis kondisi harian
-                      </h2>
+            {/* Strip Ringkasan Analisis AI/Aturan yang Bisa Dibuka-Tutup */}
+            {analysis && (
+              <section
+                aria-label="Ringkasan analisis kondisi harian"
+                className="survey-panel overflow-hidden"
+              >
+                <div className="flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`border-2 border-[#111111] px-2.5 py-0.5 text-xs font-bold ${
-                          analysis?.source === "gemini"
-                            ? "bg-[#DBEAFE] text-[#1E40AF]"
-                            : "bg-[#FEF3C7] text-[#78350F]"
+                        className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-semibold ${
+                          analysis.source === "gemini"
+                            ? "border-[#9EC5DF] bg-[#EBF4FA] text-[#165B8C]"
+                            : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                         }`}
                       >
-                        {analysis?.source === "gemini"
-                          ? `Dibuat oleh AI · ${analysis.model || "gemini-flash-lite-latest"}`
-                          : "Dibuat oleh aturan otomatis"}
+                        {analysis.source === "gemini"
+                          ? `Analisis AI · ${analysis.model || "gemini-flash-lite-latest"}`
+                          : "Ringkasan aturan otomatis"}
                       </span>
                       {isAnalyzing && !isRegenerating && (
-                        <span className="border-2 border-[#111111] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#78350F]">
-                          Menyempurnakan narasi AI...
+                        <span className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2 py-0.5 text-xs font-medium text-[#92400E]">
+                          Menyusun ringkasan AI...
                         </span>
                       )}
+                      <span className="font-telemetry text-xs text-[#435350]">
+                        {formatTimeId(analysis.generatedAtIso)}
+                      </span>
                     </div>
+                    <p className="text-sm font-medium leading-snug text-[#132422]">
+                      {analysis.ringkasanUtama}
+                    </p>
+                  </div>
 
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void fetchAnalysis(true)}
-                      disabled={isRegenerating}
-                      className="brutal-btn shrink-0 bg-[#FFFFFF] text-[#111111] hover:bg-[#FACC15]"
+                      aria-expanded={isAnalysisExpanded}
+                      onClick={() => setIsAnalysisExpanded((prev) => !prev)}
+                      className="btn-secondary text-xs sm:text-sm"
                     >
-                      {isRegenerating
-                        ? "Membuat ulang analisis..."
-                        : "Buat ulang analisis"}
+                      {isAnalysisExpanded
+                        ? "Tutup analisis"
+                        : "Lihat analisis lengkap"}
+                    </button>
+                  </div>
+                </div>
+
+                {isAnalysisExpanded && (
+                  <div className="space-y-3 border-t border-[#C9D3CE] bg-[#F6F7F4] p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <h2 className="text-sm font-bold text-[#132422]">
+                        Detail analisis hidrologi dan perangkat
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => void fetchAnalysis(true)}
+                        disabled={isRegenerating}
+                        className="btn-secondary text-xs sm:text-sm"
+                      >
+                        {isRegenerating
+                          ? "Membuat ulang analisis..."
+                          : "Buat ulang analisis"}
+                      </button>
+                    </div>
+
+                    {regenerateFeedback && (
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className={`rounded-[4px] border px-3 py-2 text-xs font-semibold sm:text-sm ${
+                          regenerateFeedback.kind === "success"
+                            ? "border-[#A7DFBE] bg-[#ECFDF5] text-[#166534]"
+                            : regenerateFeedback.kind === "fallback"
+                              ? "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
+                              : "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
+                        }`}
+                      >
+                        {regenerateFeedback.message}
+                      </div>
+                    )}
+
+                    {!regenerateFeedback && analysisError && (
+                      <p className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]">
+                        {analysisError}
+                      </p>
+                    )}
+
+                    {analysis.source === "rule" && analysis.fallbackReason && (
+                      <p className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-3 py-1.5 text-xs font-medium text-[#92400E]">
+                        Catatan: {analysis.fallbackReason}
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                      <div className="rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-3.5">
+                        <h3 className="text-xs font-bold text-[#435350]">
+                          Kondisi hidrologi
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-[#132422]">
+                          {analysis.analisisHidrologi}
+                        </p>
+                      </div>
+                      <div className="rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-3.5">
+                        <h3 className="text-xs font-bold text-[#435350]">
+                          Catatan perangkat dan GPS
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-[#132422]">
+                          {analysis.catatanPerangkat}
+                        </p>
+                      </div>
+                    </div>
+
+                    {analysis.langkahLapangan.length > 0 && (
+                      <div className="rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-3.5">
+                        <h3 className="text-xs font-bold text-[#435350]">
+                          Langkah lapangan yang disarankan
+                        </h3>
+                        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[#132422]">
+                          {analysis.langkahLapangan.map((step, idx) => (
+                            <li key={idx}>{step}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* LAPIS 2: Bilah Filter Global (Tersinkron URL untuk Daftar & Peta) */}
+            <section
+              aria-label="Filter global perangkat"
+              className="survey-panel bg-[#EDF1EE] p-3.5 sm:p-4"
+            >
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2.5 md:flex-row md:items-end">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="global-filter-search"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Cari blok, estate, PT, atau IMEI
+                    </label>
+                    <input
+                      id="global-filter-search"
+                      type="search"
+                      value={filters.search}
+                      onChange={(e) =>
+                        updateFilterField("search", e.target.value)
+                      }
+                      placeholder="Contoh: EBO, PLDK, atau nomor IMEI"
+                      className="survey-input w-full"
+                    />
+                  </div>
+
+                  {/* Quick filter row on mobile + toggle for advanced selects */}
+                  <div className="flex flex-wrap items-center gap-2 md:hidden">
+                    <button
+                      type="button"
+                      onClick={() => updateFilterField("status", "Semua")}
+                      aria-pressed={filters.status === "Semua"}
+                      className={`min-h-[44px] rounded-[4px] border px-3 py-1.5 text-xs font-semibold ${
+                        filters.status === "Semua"
+                          ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                          : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422]"
+                      }`}
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStatusChip("Tidak kirim")}
+                      aria-pressed={filters.status === "Tidak kirim"}
+                      className={`min-h-[44px] rounded-[4px] border px-3 py-1.5 text-xs font-semibold ${
+                        filters.status === "Tidak kirim"
+                          ? "border-[#B42318] bg-[#B42318] text-[#FFFFFF]"
+                          : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422]"
+                      }`}
+                    >
+                      Tidak kirim
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleZoneChip("Kering")}
+                      aria-pressed={filters.zone === "Kering"}
+                      className={`min-h-[44px] rounded-[4px] border px-3 py-1.5 text-xs font-semibold ${
+                        filters.zone === "Kering"
+                          ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                          : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422]"
+                      }`}
+                    >
+                      Kering
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={isMobileFiltersOpen}
+                      onClick={() => setIsMobileFiltersOpen((prev) => !prev)}
+                      className="btn-secondary ml-auto text-xs"
+                    >
+                      {isMobileFiltersOpen
+                        ? "Tutup filter"
+                        : `Filter lanjutan${activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}`}
                     </button>
                   </div>
 
-                  {regenerateFeedback && (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className={`mt-3 border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
-                        regenerateFeedback.kind === "success"
-                          ? "bg-[#DCFCE7] text-[#14532D]"
-                          : regenerateFeedback.kind === "fallback"
-                          ? "bg-[#FEF3C7] text-[#78350F]"
-                          : "bg-[#FEE2E2] text-[#991B1B]"
-                      }`}
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="btn-secondary hidden shrink-0 md:inline-flex"
                     >
-                      {regenerateFeedback.message}
-                    </div>
+                      Reset filter ({activeFilterCount})
+                    </button>
                   )}
+                </div>
 
-                  {!regenerateFeedback && analysisError && (
-                    <p className="mt-3 border-2 border-[#111111] bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#78350F]">
-                      {analysisError}
-                    </p>
-                  )}
+                {/* Dropdown grid: always visible on md+, collapsible on mobile */}
+                <div
+                  className={`${
+                    isMobileFiltersOpen ? "grid" : "hidden md:grid"
+                  } grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6`}
+                >
+                  <div>
+                    <label
+                      htmlFor="filter-region"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Wilayah
+                    </label>
+                    <select
+                      id="filter-region"
+                      value={filters.region}
+                      onChange={(e) =>
+                        updateFilterField("region", e.target.value)
+                      }
+                      className="survey-input w-full"
+                    >
+                      <option value="Semua">Semua wilayah</option>
+                      {regionOptions.map((region) => (
+                        <option key={region} value={region}>
+                          {region}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                  {analysis && (
-                    <div className="mt-4 space-y-3 text-sm leading-relaxed text-[#111111]">
-                      {analysis.source === "rule" && analysis.fallbackReason && (
-                        <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
-                          Catatan: {analysis.fallbackReason}
-                        </p>
-                      )}
-                      <p className="font-semibold text-[#111111]">
-                        {analysis.ringkasanUtama}
-                      </p>
-                      <p className="text-[#111111]">
-                        {analysis.analisisHidrologi}
-                      </p>
-                      <p className="text-[#3F3F46]">
-                        {analysis.catatanPerangkat}
-                      </p>
+                  <div>
+                    <label
+                      htmlFor="filter-pt"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Perusahaan (PT)
+                    </label>
+                    <select
+                      id="filter-pt"
+                      value={filters.pt}
+                      onChange={(e) => updateFilterField("pt", e.target.value)}
+                      className="survey-input w-full"
+                    >
+                      <option value="Semua">Semua PT</option>
+                      {ptOptions.map((pt) => (
+                        <option key={pt} value={pt}>
+                          {pt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                      {analysis.langkahLapangan.length > 0 && (
-                        <div className="border-2 border-[#111111] bg-[#F5F2EB] p-3.5">
-                          <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#111111]">
-                            Langkah lapangan yang disarankan
-                          </h3>
-                          <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-[#111111]">
-                            {analysis.langkahLapangan.map((step, idx) => (
-                              <li key={idx}>{step}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                  <div>
+                    <label
+                      htmlFor="filter-status"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Status kirim
+                    </label>
+                    <select
+                      id="filter-status"
+                      value={filters.status}
+                      onChange={(e) =>
+                        updateFilterField("status", e.target.value)
+                      }
+                      className="survey-input w-full"
+                    >
+                      <option value="Semua">Semua status</option>
+                      <option value="Tidak kirim">Tidak kirim</option>
+                      <option value="Terlambat">Terlambat</option>
+                      <option value="Aktif">Aktif</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="filter-zone"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Zona TMAT
+                    </label>
+                    <select
+                      id="filter-zone"
+                      value={filters.zone}
+                      onChange={(e) =>
+                        updateFilterField("zone", e.target.value)
+                      }
+                      className="survey-input w-full"
+                    >
+                      <option value="Semua">Semua zona</option>
+                      <option value="Kering">Kering (&lt; -40 cm)</option>
+                      <option value="Ideal">Ideal (-40 s.d. -10 cm)</option>
+                      <option value="Sangat dangkal">
+                        Sangat dangkal (&gt; -10 cm)
+                      </option>
+                      <option value="Belum ada data">Belum ada data</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="filter-gps"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Status GPS
+                    </label>
+                    <select
+                      id="filter-gps"
+                      value={filters.gps}
+                      onChange={(e) => updateFilterField("gps", e.target.value)}
+                      className="survey-input w-full"
+                    >
+                      <option value="Semua">Semua GPS</option>
+                      <option value="GPS aktif">GPS aktif</option>
+                      <option value="Belum lock">Belum lock</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="filter-sort"
+                      className="mb-1 block text-xs font-semibold text-[#132422]"
+                    >
+                      Urutkan menurut
+                    </label>
+                    <select
+                      id="filter-sort"
+                      value={filters.sort}
+                      onChange={(e) =>
+                        updateFilterField("sort", e.target.value as SortOption)
+                      }
+                      className="survey-input w-full"
+                    >
+                      <option value="prioritas">Prioritas masalah</option>
+                      <option value="tmat_terkering">TMAT terkering</option>
+                      <option value="hujan_terbanyak">Hujan terbanyak</option>
+                      <option value="nama_pt">Nama PT</option>
+                    </select>
+                  </div>
+
+                  {activeFilterCount > 0 && (
+                    <div className="md:hidden">
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="btn-secondary w-full"
+                      >
+                        Reset semua filter ({activeFilterCount})
+                      </button>
                     </div>
                   )}
                 </div>
 
-                {analysis && (
-                  <div className="mt-4 border-t border-[#111111]/25 pt-2.5 text-xs text-[#3F3F46]">
-                    Disusun pada{" "}
-                    <span className="font-telemetry font-semibold text-[#111111]">
-                      {formatTimeId(analysis.generatedAtIso)}
+                {/* Active filter pills */}
+                {activeFilterCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-semibold text-[#435350]">
+                      Filter aktif:
                     </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Kanan: Distribusi interaktif status kirim dan zona TMAT */}
-              <div className="brutal-box flex min-w-0 flex-col justify-between space-y-5 p-4 sm:p-5 lg:col-span-5">
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#111111]">
-                    Sebaran status dan zona TMAT
-                  </h2>
-                  <p className="mt-1 text-xs text-[#3F3F46]">
-                    Klik salah satu baris untuk menyaring daftar perangkat di bawah.
-                  </p>
-
-                  {/* Batang Status Kirim */}
-                  <div className="mt-4 space-y-2">
-                    <div className="text-xs font-extrabold uppercase tracking-wide text-[#111111]">
-                      Status kirim data
-                    </div>
-                    {(
-                      [
-                        {
-                          key: "Tidak kirim" as DeliveryStatus,
-                          count: payload.totals.tidakKirim,
-                          barColor: "bg-[#B91C1C]",
-                          tintBg: "bg-[#FEE2E2]",
-                          textColor: "text-[#991B1B]",
-                        },
-                        {
-                          key: "Terlambat" as DeliveryStatus,
-                          count: payload.totals.terlambat,
-                          barColor: "bg-[#D97706]",
-                          tintBg: "bg-[#FEF3C7]",
-                          textColor: "text-[#92400E]",
-                        },
-                        {
-                          key: "Aktif" as DeliveryStatus,
-                          count: payload.totals.aktif,
-                          barColor: "bg-[#14532D]",
-                          tintBg: "bg-[#DCFCE7]",
-                          textColor: "text-[#14532D]",
-                        },
-                      ] as const
-                    ).map((item) => {
-                      const pct =
-                        payload.totals.total > 0
-                          ? (item.count / payload.totals.total) * 100
-                          : 0;
-                      const isActive = filters.status === item.key;
-
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => handleFilterByStatus(item.key)}
-                          aria-pressed={isActive}
-                          className={`min-h-[44px] w-full border-2 border-[#111111] p-2.5 text-left transition-colors ${
-                            isActive
-                              ? "bg-[#FEF9C3] shadow-[3px_3px_0px_#111111]"
-                              : "bg-[#FFFFFF] hover:bg-[#F5F2EB]"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between text-xs font-bold">
-                            <span className={item.textColor}>{item.key}</span>
-                            <span className="font-telemetry text-[#111111]">
-                              {item.count} alat ({formatPercentId(pct)})
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-3 w-full border border-[#111111] bg-[#F5F2EB]">
-                            <div
-                              className={`h-full ${item.barColor}`}
-                              style={{ width: `${Math.max(pct, item.count > 0 ? 4 : 0)}%` }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Batang Zona TMAT PP 57/2016 */}
-                  <div className="mt-5 space-y-2">
-                    <div className="text-xs font-extrabold uppercase tracking-wide text-[#111111]">
-                      Zona TMAT (PP 57/2016)
-                    </div>
-                    {(
-                      [
-                        {
-                          key: "Kering" as TmatZone,
-                          label: "Kering (< -40 cm)",
-                          count: payload.totals.dryCount,
-                          barColor: "bg-[#B91C1C]",
-                          textColor: "text-[#991B1B]",
-                        },
-                        {
-                          key: "Ideal" as TmatZone,
-                          label: "Ideal (-40 s.d. -10 cm)",
-                          count: payload.totals.idealCount,
-                          barColor: "bg-[#14532D]",
-                          textColor: "text-[#14532D]",
-                        },
-                        {
-                          key: "Sangat dangkal" as TmatZone,
-                          label: "Sangat dangkal (> -10 cm)",
-                          count: payload.totals.wetCount,
-                          barColor: "bg-[#1D4ED8]",
-                          textColor: "text-[#1D4ED8]",
-                        },
-                      ] as const
-                    ).map((item) => {
-                      const pct =
-                        payload.totals.total > 0
-                          ? (item.count / payload.totals.total) * 100
-                          : 0;
-                      const isActive = filters.zone === item.key;
-
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => handleFilterByZone(item.key)}
-                          aria-pressed={isActive}
-                          className={`min-h-[44px] w-full border-2 border-[#111111] p-2.5 text-left transition-colors ${
-                            isActive
-                              ? "bg-[#FEF9C3] shadow-[3px_3px_0px_#111111]"
-                              : "bg-[#FFFFFF] hover:bg-[#F5F2EB]"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between text-xs font-bold">
-                            <span className={item.textColor}>{item.label}</span>
-                            <span className="font-telemetry text-[#111111]">
-                              {item.count} blok ({formatPercentId(pct)})
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-3 w-full border border-[#111111] bg-[#F5F2EB]">
-                            <div
-                              className={`h-full ${item.barColor}`}
-                              style={{ width: `${Math.max(pct, item.count > 0 ? 4 : 0)}%` }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-
-                    {payload.totals.noDataCount > 0 && (
+                    {filters.search.trim() !== "" && (
                       <button
                         type="button"
-                        onClick={() => handleFilterByZone("Belum ada data")}
-                        aria-pressed={filters.zone === "Belum ada data"}
-                        className={`flex min-h-[44px] w-full items-center justify-between border-2 border-[#111111] px-2.5 py-2 text-xs font-bold ${
-                          filters.zone === "Belum ada data"
-                            ? "bg-[#FEF9C3]"
-                            : "bg-[#F5F2EB] hover:bg-[#E7E2D6]"
-                        }`}
+                        onClick={() => updateFilterField("search", "")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
                       >
-                        <span>Belum ada data TMAT</span>
-                        <span className="font-telemetry">
-                          {payload.totals.noDataCount} blok
-                        </span>
+                        <span>Cari: {filters.search.trim()}</span>
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    )}
+                    {filters.region !== "Semua" && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilterField("region", "Semua")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
+                      >
+                        <span>Wilayah: {filters.region}</span>
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    )}
+                    {filters.pt !== "Semua" && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilterField("pt", "Semua")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
+                      >
+                        <span>PT: {filters.pt}</span>
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    )}
+                    {filters.status !== "Semua" && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilterField("status", "Semua")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
+                      >
+                        <span>Status: {filters.status}</span>
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    )}
+                    {filters.zone !== "Semua" && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilterField("zone", "Semua")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
+                      >
+                        <span>Zona: {filters.zone}</span>
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    )}
+                    {filters.gps !== "Semua" && (
+                      <button
+                        type="button"
+                        onClick={() => updateFilterField("gps", "Semua")}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] px-2.5 py-1 font-semibold text-[#0D4A45]"
+                      >
+                        <span>GPS: {filters.gps}</span>
+                        <span aria-hidden="true">×</span>
                       </button>
                     )}
                   </div>
-                </div>
-
-                {/* Ringkasan ketersediaan 7 hari dan GPS */}
-                <div className="grid grid-cols-2 gap-2 border-t-2 border-[#111111] pt-3 text-xs">
-                  <div className="border-2 border-[#111111] bg-[#F5F2EB] p-2.5">
-                    <div className="text-[#3F3F46]">Ketersediaan 7 hari</div>
-                    <div className="font-telemetry mt-0.5 text-base font-extrabold text-[#111111]">
-                      {formatPercentId(payload.totals.avgAvailabilityPct7d)}
-                    </div>
-                  </div>
-                  <div className="border-2 border-[#111111] bg-[#F5F2EB] p-2.5">
-                    <div className="text-[#3F3F46]">GPS terkunci</div>
-                    <div className="font-telemetry mt-0.5 text-base font-extrabold text-[#111111]">
-                      {payload.totals.gpsLockedCount} / {payload.totals.total} alat
-                    </div>
-                  </div>
-                  <div className="border-2 border-[#111111] bg-[#F5F2EB] p-2.5">
-                    <div className="text-[#3F3F46]">Rata-rata TMAT</div>
-                    <div className="font-telemetry mt-0.5 text-base font-extrabold text-[#111111]">
-                      {payload.totals.avgTmatCm !== null
-                        ? `${formatDecimalId(payload.totals.avgTmatCm, 1)} cm`
-                        : "Kosong"}
-                    </div>
-                  </div>
-                  <div className="border-2 border-[#111111] bg-[#F5F2EB] p-2.5">
-                    <div className="text-[#3F3F46]">Hujan 24 jam</div>
-                    <div className="font-telemetry mt-0.5 text-base font-extrabold text-[#111111]">
-                      {payload.totals.rainActive24hCount} stasiun
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             </section>
 
-            {/* 3. Peta Sebaran 57 Stasiun */}
-            <StationMap stations={mapStations} activePtLabel={filters.pt} />
+            {/* LAPIS 3: Ruang Kerja Bertab (Daftar, Peta, Rekap PT) */}
+            <section aria-label="Ruang kerja pantauan stasiun">
+              <div
+                role="tablist"
+                aria-label="Tampilan data stasiun"
+                className="flex flex-wrap items-center gap-1.5 border-b border-[#C9D3CE] pb-2"
+              >
+                {OVERVIEW_TABS.map((item, idx) => {
+                  const isActive = tab === item.id;
+                  const labelText =
+                    item.id === "daftar"
+                      ? `Daftar perangkat (${filteredStations.length})`
+                      : item.id === "peta"
+                        ? `Peta sebaran (${filteredStations.length})`
+                        : `Rekap ${payload.ptSummaries.length} PT`;
 
-            {/* 4. Rekap per PT */}
-            <PtSummaryTable
-              ptSummaries={payload.ptSummaries}
-              activePt={filters.pt}
-              onSelectPt={handleFilterByPt}
-            />
+                  return (
+                    <button
+                      key={item.id}
+                      ref={(el) => {
+                        tabRefs.current[item.id] = el;
+                      }}
+                      id={`tab-${item.id}`}
+                      role="tab"
+                      type="button"
+                      aria-selected={isActive}
+                      aria-controls={`panel-${item.id}`}
+                      tabIndex={isActive ? 0 : -1}
+                      onClick={() => updateTab(item.id)}
+                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      className={`inline-flex min-h-[44px] items-center rounded-[4px] border px-4 py-2 text-sm font-semibold transition-colors ${
+                        isActive
+                          ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                          : "border-[#C9D3CE] bg-[#FFFFFF] text-[#132422] hover:border-[#0D4A45] hover:bg-[#EDF1EE]"
+                      }`}
+                    >
+                      {labelText}
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* 5. Semua Perangkat Terpantau */}
-            <StationDirectory
-              stations={payload.stations}
-              filters={filters}
-              onFiltersChange={setFilters}
-              onResetFilters={() => setFilters(DEFAULT_DIRECTORY_FILTERS)}
-            />
+              <div className="mt-3">
+                {tab === "daftar" && (
+                  <div
+                    id="panel-daftar"
+                    role="tabpanel"
+                    aria-labelledby="tab-daftar"
+                  >
+                    <StationDirectory
+                      stations={filteredStations}
+                      totalCount={payload.stations.length}
+                      hasActiveFilters={activeFilterCount > 0}
+                      onResetFilters={resetFilters}
+                      selectedCompareImeis={compareImeis}
+                      onToggleCompare={toggleCompareImei}
+                      returnQuery={currentOverviewQuery}
+                    />
+                  </div>
+                )}
+
+                {tab === "peta" && (
+                  <div
+                    id="panel-peta"
+                    role="tabpanel"
+                    aria-labelledby="tab-peta"
+                  >
+                    <StationMap
+                      stations={filteredStations}
+                      totalStationsCount={payload.stations.length}
+                      hasActiveFilters={activeFilterCount > 0}
+                      onResetFilters={resetFilters}
+                      selectedCompareImeis={compareImeis}
+                      onToggleCompare={toggleCompareImei}
+                      returnQuery={currentOverviewQuery}
+                    />
+                  </div>
+                )}
+
+                {tab === "rekap" && (
+                  <div
+                    id="panel-rekap"
+                    role="tabpanel"
+                    aria-labelledby="tab-rekap"
+                  >
+                    <PtSummaryTable
+                      ptSummaries={payload.ptSummaries}
+                      activePt={filters.pt}
+                      onViewPtInList={(pt) =>
+                        handleViewPtInWorkspace(pt, "daftar")
+                      }
+                      onViewPtInMap={(pt) =>
+                        handleViewPtInWorkspace(pt, "peta")
+                      }
+                      onClearPt={() => updateFilterField("pt", "Semua")}
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
           </>
         ) : null}
       </main>
+
+      <CompareDock
+        selectedImeis={compareImeis}
+        stationMap={stationMap}
+        onRemove={toggleCompareImei}
+        onClear={clearCompare}
+      />
     </div>
   );
 }

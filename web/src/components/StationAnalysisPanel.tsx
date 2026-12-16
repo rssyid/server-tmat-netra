@@ -60,22 +60,22 @@ function getAnomalyColors(severity: AnomalyItem["severity"]): {
 } {
   if (severity === "critical") {
     return {
-      container: "bg-[#FEE2E2]",
-      badge: "bg-[#B91C1C] text-[#FFFFFF]",
-      text: "text-[#451A1A]",
+      container: "border-[#F5B8B4] bg-[#FEF2F2]",
+      badge: "bg-[#B42318] text-[#FFFFFF]",
+      text: "text-[#912018]",
     };
   }
   if (severity === "warning") {
     return {
-      container: "bg-[#FEF3C7]",
+      container: "border-[#E7C27B] bg-[#FEF3C7]",
       badge: "bg-[#92400E] text-[#FFFFFF]",
-      text: "text-[#451A03]",
+      text: "text-[#92400E]",
     };
   }
   return {
-    container: "bg-[#DBEAFE]",
-    badge: "bg-[#1D4ED8] text-[#FFFFFF]",
-    text: "text-[#111111]",
+    container: "border-[#9EC5DF] bg-[#EBF4FA]",
+    badge: "bg-[#165B8C] text-[#FFFFFF]",
+    text: "text-[#132422]",
   };
 }
 
@@ -99,23 +99,23 @@ export function StationAnalysisPanel({
   const isGemini = analysis.source === "gemini";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Narrative Analysis Card */}
       <section
         aria-label="Analisis kondisi alat dan hidrologi"
-        className="brutal-box bg-[#FFFFFF] overflow-hidden"
+        className="survey-panel overflow-hidden"
       >
-        <div className="bg-[#14332B] text-[#FFFFFF] p-4 sm:p-5 border-b-2 border-[#111111] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex flex-col justify-between gap-3 border-b border-[#C9D3CE] bg-[#EDF1EE] p-4 sm:flex-row sm:items-center sm:p-5">
           <div className="space-y-1.5">
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#FFFFFF]">
+            <h2 className="text-lg font-bold text-[#132422]">
               Analisis kondisi alat dan hidrologi
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
-                className={`inline-flex items-center px-2.5 py-1 font-bold border-2 border-[#111111] ${
+                className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 font-semibold ${
                   isGemini
-                    ? "bg-[#DCFCE7] text-[#14532D]"
-                    : "bg-[#FEF3C7] text-[#78350F]"
+                    ? "border-[#9EC5DF] bg-[#EBF4FA] text-[#165B8C]"
+                    : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                 }`}
               >
                 {isGemini
@@ -123,11 +123,11 @@ export function StationAnalysisPanel({
                   : "Dibuat oleh aturan otomatis"}
               </span>
               {isUpgrading && (
-                <span className="inline-flex items-center px-2.5 py-1 font-bold bg-[#FEF3C7] text-[#78350F] border-2 border-[#111111]">
+                <span className="inline-flex items-center rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2 py-0.5 font-semibold text-[#92400E]">
                   Menyempurnakan narasi AI...
                 </span>
               )}
-              <span className="text-[#D8ECE3] font-medium">
+              <span className="font-medium text-[#435350]">
                 Diperbarui {formatDatetimeId(analysis.generatedAtIso)}
               </span>
             </div>
@@ -137,7 +137,7 @@ export function StationAnalysisPanel({
             type="button"
             onClick={onRegenerate}
             disabled={isRegenerating}
-            className="brutal-btn bg-[#FACC15] text-[#111111] shrink-0"
+            className="btn-secondary shrink-0 text-xs sm:text-sm"
           >
             <svg
               width="16"
@@ -145,7 +145,7 @@ export function StationAnalysisPanel({
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.2"
+              strokeWidth="2.1"
               className={isRegenerating ? "animate-spin" : ""}
               aria-hidden="true"
             >
@@ -156,17 +156,17 @@ export function StationAnalysisPanel({
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-5">
+        <div className="space-y-4 p-4 sm:p-5">
           {regenerateFeedback && (
             <div
               role="status"
               aria-live="polite"
-              className={`border-2 border-[#111111] px-3 py-2 text-xs sm:text-sm font-bold ${
+              className={`rounded-[4px] border px-3 py-2 text-xs font-semibold sm:text-sm ${
                 regenerateFeedback.kind === "success"
-                  ? "bg-[#DCFCE7] text-[#14532D]"
+                  ? "border-[#A7DFBE] bg-[#ECFDF5] text-[#166534]"
                   : regenerateFeedback.kind === "fallback"
-                  ? "bg-[#FEF3C7] text-[#78350F]"
-                  : "bg-[#FEE2E2] text-[#991B1B]"
+                    ? "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
+                    : "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
               }`}
             >
               {regenerateFeedback.message}
@@ -174,37 +174,37 @@ export function StationAnalysisPanel({
           )}
 
           {analysis.source === "rule" && analysis.fallbackReason && (
-            <p className="border border-[#111111] bg-[#FEF3C7] px-3 py-1.5 text-xs font-semibold text-[#78350F]">
+            <p className="rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-3 py-1.5 text-xs font-medium text-[#92400E]">
               Catatan: {analysis.fallbackReason}
             </p>
           )}
 
           {/* Primary summary */}
-          <div className="border-2 border-[#111111] bg-[#F5F2EB] p-4">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#14332B] mb-1.5">
+          <div className="rounded-[4px] border border-[#C9D3CE] bg-[#F6F7F4] p-4">
+            <h3 className="mb-1 text-xs font-bold text-[#0D4A45]">
               Ringkasan utama
             </h3>
-            <p className="text-base sm:text-lg font-bold text-[#111111] leading-relaxed max-w-[72ch]">
+            <p className="max-w-[72ch] text-base font-semibold leading-relaxed text-[#132422]">
               {analysis.ringkasanUtama}
             </p>
           </div>
 
           {/* Hydrology & Device notes */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="border-2 border-[#111111] bg-[#FFFFFF] p-4 space-y-1.5">
-              <h3 className="text-sm font-extrabold text-[#111111]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="space-y-1.5 rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-4">
+              <h3 className="text-sm font-bold text-[#132422]">
                 Analisis hidrologi dan respons hujan
               </h3>
-              <p className="text-sm text-[#111111] leading-relaxed max-w-[68ch]">
+              <p className="max-w-[68ch] text-sm leading-relaxed text-[#132422]">
                 {analysis.analisisHidrologi}
               </p>
             </div>
 
-            <div className="border-2 border-[#111111] bg-[#FFFFFF] p-4 space-y-1.5">
-              <h3 className="text-sm font-extrabold text-[#111111]">
+            <div className="space-y-1.5 rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-4">
+              <h3 className="text-sm font-bold text-[#132422]">
                 Catatan kesehatan perangkat
               </h3>
-              <p className="text-sm text-[#111111] leading-relaxed max-w-[68ch]">
+              <p className="max-w-[68ch] text-sm leading-relaxed text-[#132422]">
                 {analysis.catatanPerangkat}
               </p>
             </div>
@@ -212,17 +212,17 @@ export function StationAnalysisPanel({
 
           {/* Action steps */}
           {analysis.langkahLapangan.length > 0 && (
-            <div className="border-2 border-[#111111] bg-[#FFFFFF] p-4">
-              <h3 className="text-sm font-extrabold text-[#111111] mb-2.5">
+            <div className="rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] p-4">
+              <h3 className="mb-2.5 text-sm font-bold text-[#132422]">
                 Langkah lapangan yang disarankan
               </h3>
-              <ul className="space-y-2 text-sm text-[#111111]">
+              <ul className="space-y-2 text-sm text-[#132422]">
                 {analysis.langkahLapangan.map((step, index) => (
                   <li key={index} className="flex items-start gap-2.5">
-                    <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] mt-0.5 text-xs font-extrabold bg-[#FACC15] text-[#111111] border-2 border-[#111111] shrink-0 font-telemetry">
+                    <span className="font-telemetry mt-0.5 inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-[4px] border border-[#0D4A45] bg-[#E6F2F0] text-xs font-bold text-[#0D4A45]">
                       {index + 1}
                     </span>
-                    <span className="leading-relaxed max-w-[72ch]">{step}</span>
+                    <span className="max-w-[72ch] leading-relaxed">{step}</span>
                   </li>
                 ))}
               </ul>
@@ -234,29 +234,27 @@ export function StationAnalysisPanel({
       {/* Structured Hydrology & Availability Metric Strip */}
       <section
         aria-label="Ringkasan metrik hidrologi dan ketersediaan"
-        className="brutal-box bg-[#FFFFFF]"
+        className="survey-panel overflow-hidden"
       >
-        <div className="px-4 py-3 border-b-2 border-[#111111] bg-[#F5F2EB]">
-          <h2 className="text-base sm:text-lg font-extrabold text-[#111111]">
+        <div className="border-b border-[#C9D3CE] bg-[#EDF1EE] px-4 py-3">
+          <h2 className="text-base font-bold text-[#132422]">
             Metrik hidrologi periode dan ketersediaan 7 hari
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 divide-y-2 md:divide-y-0 md:divide-x-2 divide-[#111111]">
+        <div className="grid grid-cols-1 divide-y divide-[#C9D3CE] md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-5">
           {/* 1. Tren TMAT */}
-          <div className="p-4 space-y-2 min-w-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#3F3F46]">
-              Tren TMAT
-            </h3>
-            <div className="flex items-baseline justify-between gap-2 flex-wrap">
-              <span className="text-xl font-extrabold font-telemetry text-[#111111]">
+          <div className="min-w-0 space-y-2 p-4">
+            <h3 className="text-xs font-bold text-[#435350]">Tren TMAT</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-telemetry text-lg font-bold text-[#132422]">
                 {formatSignedCm(metrics.trendPerDayCm, "cm/hari")}
               </span>
-              <span className="text-xs font-bold px-2 py-0.5 border-2 border-[#111111] bg-[#F5F2EB] text-[#111111]">
+              <span className="rounded-[4px] border border-[#C9D3CE] bg-[#EDF1EE] px-2 py-0.5 text-xs font-semibold text-[#132422]">
                 {TREND_LABELS[metrics.trendDirection]}
               </span>
             </div>
-            <p className="text-xs text-[#3F3F46] font-telemetry">
+            <p className="font-telemetry text-xs text-[#435350]">
               Terakhir:{" "}
               {metrics.latestCm !== null
                 ? `${formatDecimalId(metrics.latestCm, 1)} cm`
@@ -270,48 +268,42 @@ export function StationAnalysisPanel({
           </div>
 
           {/* 2. Zona PP 57/2016 */}
-          <div className="p-4 space-y-2 min-w-0 md:border-t-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#3F3F46]">
-              Zona PP 57/2016
-            </h3>
+          <div className="min-w-0 space-y-2 p-4">
+            <h3 className="text-xs font-bold text-[#435350]">Zona PP 57/2016</h3>
             <div>
               <TmatZoneBadge zone={metrics.zone} />
             </div>
-            <p className="text-xs text-[#3F3F46]">
+            <p className="text-xs text-[#435350]">
               Batas ideal gambut berada pada -40 sampai -10 cm. Di bawah -40 cm tergolong kering.
             </p>
           </div>
 
           {/* 3. Hujan periode */}
-          <div className="p-4 space-y-2 min-w-0 md:border-t-2 xl:border-t-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#3F3F46]">
-              Hujan periode
-            </h3>
-            <div className="text-xl font-extrabold font-telemetry text-[#1D4ED8]">
+          <div className="min-w-0 space-y-2 p-4 md:border-t md:border-[#C9D3CE] xl:border-t-0">
+            <h3 className="text-xs font-bold text-[#435350]">Hujan periode</h3>
+            <div className="font-telemetry text-lg font-bold text-[#165B8C]">
               {formatDecimalId(metrics.totalRainMm, 1)} mm
             </div>
-            <p className="text-xs text-[#111111] font-telemetry">
+            <p className="font-telemetry text-xs text-[#132422]">
               {metrics.rainHours} jam hujan · puncak{" "}
               {formatDecimalId(metrics.peakRainMmHour, 1)} mm/jam
             </p>
             {metrics.rainResponseNote && (
-              <p className="text-xs text-[#3F3F46] leading-snug">
+              <p className="text-xs leading-snug text-[#435350]">
                 {metrics.rainResponseNote}
               </p>
             )}
           </div>
 
           {/* 4. Kelembaban tanah */}
-          <div className="p-4 space-y-2 min-w-0 md:border-t-2 xl:border-t-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#3F3F46]">
-              Kelembaban tanah
-            </h3>
-            <div className="text-xl font-extrabold font-telemetry text-[#14532D]">
+          <div className="min-w-0 space-y-2 p-4 md:border-t md:border-[#C9D3CE] xl:border-t-0">
+            <h3 className="text-xs font-bold text-[#435350]">Kelembaban tanah</h3>
+            <div className="font-telemetry text-lg font-bold text-[#166534]">
               {metrics.latestSoilMoisturePct !== null
                 ? formatPercentId(metrics.latestSoilMoisturePct)
                 : "Tidak ada data"}
             </div>
-            <p className="text-xs text-[#3F3F46] font-telemetry">
+            <p className="font-telemetry text-xs text-[#435350]">
               {metrics.minSoilMoisturePct !== null &&
               metrics.maxSoilMoisturePct !== null
                 ? `Min ${formatPercentId(metrics.minSoilMoisturePct)} sampai maks ${formatPercentId(metrics.maxSoilMoisturePct)}`
@@ -320,50 +312,50 @@ export function StationAnalysisPanel({
           </div>
 
           {/* 5. Ketersediaan 7 hari */}
-          <div className="p-4 space-y-2 min-w-0 md:col-span-2 xl:col-span-1 md:border-t-2 xl:border-t-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wide text-[#3F3F46]">
+          <div className="min-w-0 space-y-2 p-4 md:col-span-2 md:border-t md:border-[#C9D3CE] xl:col-span-1 xl:border-t-0">
+            <h3 className="text-xs font-bold text-[#435350]">
               Ketersediaan 7 hari
             </h3>
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-xl font-extrabold font-telemetry text-[#111111]">
+              <span className="font-telemetry text-lg font-bold text-[#132422]">
                 {station.receivedHours7d} / {station.expectedHours7d} jam
               </span>
-              <span className="text-xs font-bold font-telemetry text-[#14332B]">
+              <span className="font-telemetry text-xs font-bold text-[#0D4A45]">
                 {formatPercentId(station.availabilityPct7d)}
               </span>
             </div>
-            {/* 7-day daily mini bars */}
             <div
-              className="grid grid-cols-7 gap-1 pt-1 items-end"
+              className="grid grid-cols-7 items-end gap-1 pt-1"
               aria-label="Grafik jumlah jam data per hari selama 7 hari"
             >
               {station.dailyCounts7d.map((day) => {
                 const ratio = Math.min(1, Math.max(0, day.count / 24));
-                const barHeightPx = day.count > 0 ? Math.max(6, Math.round(ratio * 34)) : 2;
+                const barHeightPx =
+                  day.count > 0 ? Math.max(6, Math.round(ratio * 34)) : 2;
                 const barColor =
                   day.count >= 20
-                    ? "bg-[#14532D]"
+                    ? "bg-[#166534]"
                     : day.count >= 12
-                      ? "bg-[#FACC15]"
+                      ? "bg-[#B45309]"
                       : day.count > 0
-                        ? "bg-[#B91C1C]"
-                        : "bg-[#D4D4D8]";
+                        ? "bg-[#B42318]"
+                        : "bg-[#C9D3CE]";
                 return (
                   <div
                     key={day.dateIso}
                     className="flex flex-col items-center gap-1"
                     title={`${formatShortDayLabel(day.dateIso)}: ${day.count} dari 24 jam`}
                   >
-                    <span className="text-[10px] font-telemetry font-bold text-[#111111]">
+                    <span className="font-telemetry text-[10px] font-bold text-[#132422]">
                       {day.count}
                     </span>
-                    <div className="w-full h-[36px] flex items-end border border-[#111111] bg-[#F5F2EB] p-0.5">
+                    <div className="flex h-[36px] w-full items-end rounded-[2px] border border-[#C9D3CE] bg-[#F6F7F4] p-0.5">
                       <div
-                        className={`w-full ${barColor}`}
+                        className={`w-full rounded-[1px] ${barColor}`}
                         style={{ height: `${barHeightPx}px` }}
                       />
                     </div>
-                    <span className="text-[10px] font-semibold text-[#3F3F46] truncate max-w-full">
+                    <span className="max-w-full truncate text-[10px] font-medium text-[#435350]">
                       {formatShortDayLabel(day.dateIso)}
                     </span>
                   </div>
@@ -375,38 +367,45 @@ export function StationAnalysisPanel({
       </section>
 
       {/* Explicit Anomaly Alert Cards */}
-      {metrics.anomalies.length > 0 && (
+      {metrics.anomalies.length === 0 ? (
+        <section
+          aria-label="Status anomali sensor"
+          className="rounded-[6px] border border-[#A7DFBE] bg-[#ECFDF5] p-4 text-sm font-medium text-[#166534]"
+        >
+          Tidak ada anomali sensor yang terdeteksi pada rentang waktu ini.
+        </section>
+      ) : (
         <section aria-label="Peringatan anomali sensor" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-extrabold text-[#111111]">
-              Anomali dan peringatan terdeteksi ({metrics.anomalies.length})
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <h2 className="text-lg font-bold text-[#132422]">
+            Anomali dan peringatan terdeteksi ({metrics.anomalies.length})
+          </h2>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {metrics.anomalies.map((anomaly) => {
               const colors = getAnomalyColors(anomaly.severity);
               return (
                 <article
                   key={anomaly.id}
-                  className={`border-2 border-[#111111] shadow-[4px_4px_0px_#111111] p-4 space-y-2 ${colors.container}`}
+                  className={`space-y-2 rounded-[6px] border p-4 ${colors.container}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 text-xs font-extrabold border-2 border-[#111111] ${colors.badge}`}
+                      className={`inline-flex items-center rounded-[4px] px-2 py-0.5 text-xs font-bold ${colors.badge}`}
                     >
                       {ANOMALY_SEVERITY_LABELS[anomaly.severity]}
                     </span>
-                    <span className={`text-xs font-bold ${colors.text}`}>
+                    <span className={`text-xs font-semibold ${colors.text}`}>
                       {ANOMALY_KIND_LABELS[anomaly.kind]}
                     </span>
                   </div>
-                  <h3 className={`text-base font-extrabold ${colors.text}`}>
+                  <h3 className={`text-base font-bold ${colors.text}`}>
                     {anomaly.title}
                   </h3>
                   <p className={`text-sm leading-relaxed ${colors.text}`}>
                     {anomaly.detail}
                   </p>
-                  <div className={`flex flex-wrap items-center gap-3 pt-1 text-xs font-telemetry font-semibold ${colors.text}`}>
+                  <div
+                    className={`font-telemetry flex flex-wrap items-center gap-3 pt-1 text-xs font-medium ${colors.text}`}
+                  >
                     <span>Waktu: {anomaly.labelWib}</span>
                     {anomaly.valueCm !== undefined && anomaly.valueCm !== null && (
                       <span>Nilai: {formatDecimalId(anomaly.valueCm, 1)} cm</span>

@@ -5,14 +5,14 @@ import type { DeliveryStatus, GpsStatus, TmatZone } from "@/lib/types";
 export function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
   if (status === "Tidak kirim") {
     return (
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-bold text-[#991B1B]">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#F5B8B4] bg-[#FEF2F2] px-2.5 py-0.5 text-xs font-semibold text-[#912018]">
         <svg
           width="13"
           height="13"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.5"
+          strokeWidth="2.2"
           aria-hidden="true"
         >
           <circle cx="12" cy="12" r="9" />
@@ -26,14 +26,14 @@ export function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
 
   if (status === "Terlambat") {
     return (
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#92400E]">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#92400E]">
         <svg
           width="13"
           height="13"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.5"
+          strokeWidth="2.2"
           aria-hidden="true"
         >
           <circle cx="12" cy="12" r="9" />
@@ -45,14 +45,14 @@ export function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-bold text-[#14532D]">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#A7DFBE] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#166534]">
       <svg
         width="13"
         height="13"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2.5"
+        strokeWidth="2.2"
         aria-hidden="true"
       >
         <circle cx="12" cy="12" r="9" />
@@ -68,9 +68,9 @@ export function TmatZoneBadge({ zone }: { zone: TmatZone }) {
     return (
       <span
         title="Kedalaman lebih dari 40 cm di bawah permukaan tanah (PP 57/2016)"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-bold text-[#991B1B]"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#F5B8B4] bg-[#FEF2F2] px-2.5 py-0.5 text-xs font-semibold text-[#912018]"
       >
-        <span className="h-2 w-2 bg-[#B91C1C]" aria-hidden="true" />
+        <span className="h-2 w-2 rounded-[2px] bg-[#B42318]" aria-hidden="true" />
         <span>Kering</span>
       </span>
     );
@@ -80,9 +80,9 @@ export function TmatZoneBadge({ zone }: { zone: TmatZone }) {
     return (
       <span
         title="Kedalaman antara -40 cm sampai -10 cm (PP 57/2016)"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-bold text-[#14532D]"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#A7DFBE] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#166534]"
       >
-        <span className="h-2 w-2 bg-[#14532D]" aria-hidden="true" />
+        <span className="h-2 w-2 rounded-[2px] bg-[#166534]" aria-hidden="true" />
         <span>Ideal</span>
       </span>
     );
@@ -92,17 +92,17 @@ export function TmatZoneBadge({ zone }: { zone: TmatZone }) {
     return (
       <span
         title="Kedalaman lebih dangkal dari -10 cm atau tergenang"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#DBEAFE] px-2.5 py-0.5 text-xs font-bold text-[#1D4ED8]"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#9EC5DF] bg-[#EBF4FA] px-2.5 py-0.5 text-xs font-semibold text-[#165B8C]"
       >
-        <span className="h-2 w-2 bg-[#1D4ED8]" aria-hidden="true" />
+        <span className="h-2 w-2 rounded-[2px] bg-[#165B8C]" aria-hidden="true" />
         <span>Sangat dangkal</span>
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#F5F2EB] px-2.5 py-0.5 text-xs font-bold text-[#111111]">
-      <span className="h-2 w-2 bg-[#3F3F46]" aria-hidden="true" />
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#C9D3CE] bg-[#EDF1EE] px-2.5 py-0.5 text-xs font-semibold text-[#435350]">
+      <span className="h-2 w-2 rounded-[2px] bg-[#435350]" aria-hidden="true" />
       <span>Belum ada data</span>
     </span>
   );
@@ -114,7 +114,7 @@ export function GpsStatusBadge({ gps }: { gps: GpsStatus }) {
     return (
       <span
         title="Koordinat langsung dari modul GPS stasiun"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-bold text-[#14532D]"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#A7DFBE] bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#166534]"
       >
         <svg
           width="13"
@@ -122,7 +122,7 @@ export function GpsStatusBadge({ gps }: { gps: GpsStatus }) {
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.3"
+          strokeWidth="2.1"
           aria-hidden="true"
         >
           <path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z" />
@@ -137,7 +137,7 @@ export function GpsStatusBadge({ gps }: { gps: GpsStatus }) {
     return (
       <span
         title="GPS belum lock, posisi memakai koordinat referensi Netra360"
-        className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-bold text-[#92400E]"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#E7C27B] bg-[#FEF3C7] px-2.5 py-0.5 text-xs font-semibold text-[#92400E]"
       >
         <svg
           width="13"
@@ -145,7 +145,7 @@ export function GpsStatusBadge({ gps }: { gps: GpsStatus }) {
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.3"
+          strokeWidth="2.1"
           aria-hidden="true"
         >
           <circle cx="12" cy="12" r="9" strokeDasharray="3 2" />
@@ -158,7 +158,7 @@ export function GpsStatusBadge({ gps }: { gps: GpsStatus }) {
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap border-2 border-[#111111] bg-[#F5F2EB] px-2.5 py-0.5 text-xs font-bold text-[#3F3F46]">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#C9D3CE] bg-[#EDF1EE] px-2.5 py-0.5 text-xs font-semibold text-[#435350]">
       <span>Tanpa koordinat</span>
     </span>
   );

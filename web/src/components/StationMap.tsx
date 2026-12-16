@@ -8,12 +8,18 @@ import {
   formatDecimalId,
   formatPercentId,
 } from "@/lib/format-id";
+import { buildDetailHref } from "@/lib/url-state";
 
 type MapColorMode = "status" | "zone";
 
 interface StationMapProps {
   stations: StationSummary[];
-  activePtLabel?: string;
+  totalStationsCount: number;
+  hasActiveFilters: boolean;
+  onResetFilters: () => void;
+  selectedCompareImeis: string[];
+  onToggleCompare: (imei: string) => void;
+  returnQuery: string;
 }
 
 function escapeHtml(text: string): string {
@@ -27,17 +33,22 @@ function escapeHtml(text: string): string {
 
 function getMarkerColor(station: StationSummary, mode: MapColorMode): string {
   if (mode === "status") {
-    if (station.status === "Tidak kirim") return "#B91C1C";
-    if (station.status === "Terlambat") return "#D97706";
-    return "#15803D";
+    if (station.status === "Tidak kirim") return "#B42318";
+    if (station.status === "Terlambat") return "#B45309";
+    return "#166534";
   }
-  if (station.tmatZone === "Kering") return "#B91C1C";
-  if (station.tmatZone === "Ideal") return "#15803D";
-  if (station.tmatZone === "Sangat dangkal") return "#1D4ED8";
-  return "#52525B";
+  if (station.tmatZone === "Kering") return "#B42318";
+  if (station.tmatZone === "Ideal") return "#166534";
+  if (station.tmatZone === "Sangat dangkal") return "#165B8C";
+  return "#435350";
 }
 
-function buildPopupHtml(station: StationSummary): string {
+function buildPopupHtml(
+  station: StationSummary,
+  returnQuery: string,
+  isSelectedCompare: boolean,
+  compareFull: boolean
+): string {
   const { meta, gps } = station;
   const lat = gps.activeLat;
   const lng = gps.activeLng;
@@ -60,13 +71,19 @@ function buildPopupHtml(station: StationSummary): string {
       : "GPS belum lock (Referensi Netra360)";
 
   const title = `${meta.pt} · ${meta.estate} · ${meta.block}`;
+  const detailUrl = buildDetailHref(meta.imei, returnQuery);
+  const compareLabel = isSelectedCompare
+    ? "Hapus dari bandingkan"
+    : compareFull
+      ? "Maksimal 4 alat terpilih"
+      : "+ Tambah ke bandingkan";
 
   return `
-    <div style="min-width:230px;max-width:270px;font-family:var(--font-public-sans),sans-serif;color:#111111;">
-      <div style="font-weight:800;font-size:14px;line-height:1.3;margin-bottom:6px;border-bottom:2px solid #111111;padding-bottom:6px;">
+    <div style="min-width:235px;max-width:275px;font-family:var(--font-public-sans),sans-serif;color:#132422;">
+      <div style="font-weight:700;font-size:14px;line-height:1.3;margin-bottom:6px;border-bottom:1px solid #C9D3CE;padding-bottom:6px;">
         ${escapeHtml(title)}
       </div>
-      <div style="font-size:12px;line-height:1.5;margin-bottom:8px;">
+      <div style="font-size:12px;line-height:1.5;margin-bottom:10px;color:#132422;">
         <div><strong>Status kirim:</strong> ${escapeHtml(station.status)} (${escapeHtml(station.durationText)})</div>
         <div><strong>Zona TMAT:</strong> ${escapeHtml(station.tmatZone)}</div>
         <div><strong>Kirim terakhir:</strong> ${escapeHtml(station.lastTimestampWibLabel)}</div>
@@ -76,12 +93,18 @@ function buildPopupHtml(station: StationSummary): string {
         <div><strong>Sinyal GPS:</strong> ${escapeHtml(satText)}</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;">
-        <a href="/perangkat/${encodeURIComponent(meta.imei)}"
-           style="display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;background:#FACC15;color:#111111;border:2px solid #111111;font-weight:700;font-size:12px;text-decoration:none;">
+        <a href="${escapeHtml(detailUrl)}"
+           style="display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;background:#0D4A45;color:#FFFFFF;border:1px solid #0D4A45;border-radius:4px;font-weight:600;font-size:12px;text-decoration:none;">
           Lihat detail alat
         </a>
+        <button type="button"
+           data-compare-imei="${escapeHtml(meta.imei)}"
+           ${!isSelectedCompare && compareFull ? "disabled" : ""}
+           style="display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;background:${isSelectedCompare ? "#E6F2F0" : "#FFFFFF"};color:${isSelectedCompare ? "#0D4A45" : "#132422"};border:1px solid ${isSelectedCompare ? "#0D4A45" : "#6B7E7A"};border-radius:4px;font-weight:600;font-size:12px;cursor:${!isSelectedCompare && compareFull ? "not-allowed" : "pointer"};">
+          ${escapeHtml(compareLabel)}
+        </button>
         <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer"
-           style="display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;background:#FFFFFF;color:#111111;border:2px solid #111111;font-weight:700;font-size:12px;text-decoration:none;">
+           style="display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;background:#FFFFFF;color:#132422;border:1px solid #6B7E7A;border-radius:4px;font-weight:600;font-size:12px;text-decoration:none;">
           Buka Google Maps
         </a>
       </div>
@@ -89,12 +112,21 @@ function buildPopupHtml(station: StationSummary): string {
   `;
 }
 
-export function StationMap({ stations, activePtLabel }: StationMapProps) {
+export function StationMap({
+  stations,
+  totalStationsCount,
+  hasActiveFilters,
+  onResetFilters,
+  selectedCompareImeis,
+  onToggleCompare,
+  returnQuery,
+}: StationMapProps) {
   const [mode, setMode] = useState<MapColorMode>("status");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
-  const hasFittedRef = useRef(false);
+  const onToggleCompareRef = useRef(onToggleCompare);
+  onToggleCompareRef.current = onToggleCompare;
 
   const mappableStations = useMemo(
     () =>
@@ -131,8 +163,29 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
     mapRef.current = map;
     layerGroupRef.current = group;
 
+    const handlePopupOpen = (event: L.PopupEvent) => {
+      const el = event.popup.getElement();
+      if (!el) return;
+      const btn = el.querySelector<HTMLButtonElement>("button[data-compare-imei]");
+      if (!btn) return;
+      btn.onclick = () => {
+        const imei = btn.getAttribute("data-compare-imei");
+        if (imei) {
+          onToggleCompareRef.current(imei);
+          map.closePopup();
+        }
+      };
+    };
+
+    map.on("popupopen", handlePopupOpen);
+
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 80);
+
     return () => {
-      hasFittedRef.current = false;
+      window.clearTimeout(timer);
+      map.off("popupopen", handlePopupOpen);
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
@@ -146,6 +199,7 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
 
     group.clearLayers();
     const coords: [number, number][] = [];
+    const compareFull = selectedCompareImeis.length >= 4;
 
     for (const station of mappableStations) {
       const lat = station.gps.activeLat;
@@ -157,10 +211,15 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
       const isGps = station.gps.coordSource === "gps";
       const isProblem =
         station.status === "Tidak kirim" || station.status === "Terlambat";
+      const isSelectedCompare = selectedCompareImeis.includes(station.meta.imei);
 
-      const markerHtml = isGps
-        ? `<div style="width:18px;height:18px;background:${fillColor};border:3px solid #111111;box-shadow:2px 2px 0 #111111;border-radius:9999px;"></div>`
-        : `<div style="width:18px;height:18px;background:${fillColor};border:2px dashed #111111;outline:2px solid #FFFFFF;outline-offset:-4px;box-shadow:2px 2px 0 #111111;border-radius:9999px;opacity:0.9;"></div>`;
+      const ringStyle = isSelectedCompare
+        ? "border:3px solid #0D4A45;outline:2px solid #FFFFFF;outline-offset:-5px;"
+        : isGps
+          ? "border:2.5px solid #FFFFFF;outline:1.5px solid #132422;"
+          : "border:2px dashed #132422;outline:2px solid #FFFFFF;outline-offset:-4px;";
+
+      const markerHtml = `<div style="width:18px;height:18px;background:${fillColor};${ringStyle}border-radius:9999px;box-shadow:0 1px 4px rgba(19,36,34,0.35);"></div>`;
 
       const icon = L.divIcon({
         className: "",
@@ -172,12 +231,13 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
 
       const marker = L.marker([lat, lng], {
         icon,
-        zIndexOffset: isProblem ? 300 : 0,
+        zIndexOffset: isSelectedCompare ? 450 : isProblem ? 300 : 0,
       });
 
-      marker.bindPopup(buildPopupHtml(station), {
-        maxWidth: 290,
-      });
+      marker.bindPopup(
+        buildPopupHtml(station, returnQuery, isSelectedCompare, compareFull),
+        { maxWidth: 295 }
+      );
       marker.bindTooltip(
         `${station.meta.pt} · ${station.meta.block} (${station.status})`,
         { direction: "top", offset: [0, -10] }
@@ -185,19 +245,24 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
       marker.addTo(group);
     }
 
-    if (coords.length > 0 && !hasFittedRef.current) {
-      const bounds = L.latLngBounds(coords);
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 12 });
-      hasFittedRef.current = true;
+    if (coords.length > 0) {
+      map.invalidateSize();
+      map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 12 });
     }
-  }, [mappableStations, mode]);
+  }, [mappableStations, mode, selectedCompareImeis, returnQuery]);
 
   const handleFitBounds = () => {
     const map = mapRef.current;
     if (!map || mappableStations.length === 0) return;
     const coords = mappableStations
       .filter((s) => s.gps.activeLat !== null && s.gps.activeLng !== null)
-      .map((s) => [s.gps.activeLat as number, s.gps.activeLng as number] as [number, number]);
+      .map(
+        (s) =>
+          [s.gps.activeLat as number, s.gps.activeLng as number] as [
+            number,
+            number,
+          ]
+      );
     if (coords.length === 0) return;
     map.fitBounds(L.latLngBounds(coords), { padding: [36, 36], maxZoom: 12 });
   };
@@ -205,20 +270,18 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
   return (
     <section
       aria-labelledby="heading-peta-stasiun"
-      className="brutal-box p-4 sm:p-5"
+      className="survey-panel p-4 sm:p-5"
     >
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2
             id="heading-peta-stasiun"
-            className="text-xl font-extrabold text-[#111111]"
+            className="text-lg font-bold text-[#132422]"
           >
-            Peta sebaran {stations.length} stasiun
+            Peta sebaran ({mappableStations.length} dari {totalStationsCount} stasiun)
           </h2>
-          <p className="mt-1 text-sm text-[#3F3F46]">
-            {activePtLabel && activePtLabel !== "Semua"
-              ? `Menampilkan filter ${activePtLabel} (${mappableStations.length} titik pada peta).`
-              : `${gpsLockedCount} titik memakai koordinat GPS aktif dan ${refCoordCount} titik memakai koordinat referensi Netra360.`}
+          <p className="mt-0.5 text-xs text-[#435350] sm:text-sm">
+            {gpsLockedCount} titik GPS aktif dan {refCoordCount} titik referensi Netra360. Klik pin untuk detail alat atau tambah ke perbandingan.
             {unmappedCount > 0 ? ` ${unmappedCount} alat belum memiliki koordinat.` : ""}
           </p>
         </div>
@@ -228,75 +291,98 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
             type="button"
             onClick={() => setMode("status")}
             aria-pressed={mode === "status"}
-            className={`brutal-btn ${
+            className={
               mode === "status"
-                ? "bg-[#FACC15] text-[#111111]"
-                : "bg-[#FFFFFF] text-[#111111] hover:bg-[#F5F2EB]"
-            }`}
+                ? "btn-primary text-xs sm:text-sm"
+                : "btn-secondary text-xs sm:text-sm"
+            }
           >
-            Status kirim
+            Warna status kirim
           </button>
           <button
             type="button"
             onClick={() => setMode("zone")}
             aria-pressed={mode === "zone"}
-            className={`brutal-btn ${
+            className={
               mode === "zone"
-                ? "bg-[#FACC15] text-[#111111]"
-                : "bg-[#FFFFFF] text-[#111111] hover:bg-[#F5F2EB]"
-            }`}
+                ? "btn-primary text-xs sm:text-sm"
+                : "btn-secondary text-xs sm:text-sm"
+            }
           >
-            Zona TMAT
+            Warna zona TMAT
           </button>
           <button
             type="button"
             onClick={handleFitBounds}
-            className="brutal-btn bg-[#FFFFFF] text-[#111111] hover:bg-[#F5F2EB]"
+            disabled={mappableStations.length === 0}
+            className="btn-secondary text-xs sm:text-sm"
           >
             Pusatkan peta
           </button>
         </div>
       </div>
 
-      <div
-        ref={containerRef}
-        className="h-[340px] w-full sm:h-[420px]"
-        aria-label="Peta interaktif lokasi stasiun TMAT"
-      />
+      <div className="relative">
+        <div
+          ref={containerRef}
+          className="h-[360px] w-full sm:h-[440px]"
+          aria-label="Peta interaktif lokasi stasiun TMAT"
+        />
 
-      <div className="mt-4 flex flex-col gap-3 border-t-2 border-[#111111] pt-3 text-xs font-semibold text-[#111111] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        {mappableStations.length === 0 && (
+          <div className="absolute inset-0 z-[500] flex flex-col items-center justify-center rounded-[6px] border border-[#C9D3CE] bg-[#F6F7F4]/95 p-6 text-center">
+            <p className="text-base font-bold text-[#132422]">
+              Tidak ada titik stasiun yang cocok dengan filter aktif.
+            </p>
+            <p className="mt-1 text-sm text-[#435350]">
+              Reset filter global untuk menampilkan seluruh titik di peta.
+            </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="btn-primary mt-4"
+              >
+                Reset semua filter
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3 border-t border-[#C9D3CE] pt-3 text-xs font-medium text-[#132422] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-4">
           {mode === "status" ? (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#B91C1C]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#B42318]" />
                 Tidak kirim
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#D97706]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#B45309]" />
                 Terlambat
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#15803D]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#166534]" />
                 Aktif
               </span>
             </>
           ) : (
             <>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#B91C1C]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#B42318]" />
                 Kering (&lt; -40 cm)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#15803D]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#166534]" />
                 Ideal (-40 s.d. -10 cm)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#1D4ED8]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#165B8C]" />
                 Sangat dangkal (&gt; -10 cm)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#111111] bg-[#52525B]" />
+                <span className="inline-block h-3.5 w-3.5 rounded-full border border-[#132422] bg-[#435350]" />
                 Belum ada data
               </span>
             </>
@@ -305,12 +391,12 @@ export function StationMap({ stations, activePtLabel }: StationMapProps) {
 
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3.5 w-3.5 rounded-full border-[3px] border-[#111111] bg-[#FFFFFF]" />
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[#132422] bg-[#FFFFFF]" />
             GPS aktif
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-dashed border-[#111111] bg-[#FFFFFF]" />
-            Koordinat referensi Netra360
+            <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-dashed border-[#132422] bg-[#FFFFFF]" />
+            Referensi Netra360
           </span>
         </div>
       </div>

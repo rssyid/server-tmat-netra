@@ -57,7 +57,7 @@ ATURAN WAJIB BAHASA INDONESIA POLOS (EYD & RASA):
    - Waktu bertitik dengan WIB: "00.06 WIB" (bukan 00:06).
    - Desimal memakai koma: "-32,8 cm" atau "12,4 mm" (bukan titik desimal).
    - Persen menempel langsung ke angka: "66,8%" (tanpa spasi sebelum %).
-   - Tulis semua angka dan satuan memakai angka numerik (contoh: "-38,0 cm", "PP 57/2016"), jangan dieja dengan huruf.
+   - WAJIB memakai digit numerik (0, 1, 2, 3, 7, 24, 57) untuk semua angka, jumlah, durasi, pengukuran, indeks, persentase, dan ambang batas. Jangan pernah mengeja angka menjadi kata. Contoh benar: "2 alat", "1 stasiun", "7 hari", "24 jam", "57 stasiun", "-38,0 cm", "PP 57/2016". Contoh salah yang DILARANG: "dua alat", "satu stasiun", "tujuh hari", "dua puluh empat jam", "lima puluh tujuh stasiun".
 5. LARANGAN KERAS:
    - DILARANG memakai tanda pisah panjang (em dash U+2014 atau en dash U+2013) atau tanda hubung ganda ("--"). Gunakan koma, titik, atau kata "sampai".
    - DILARANG memakai singkatan Latin seperti "mis.", "dll.", "e.g.", "i.e.", atau "etc.". Tulis "misalnya" atau "dan lainnya".
@@ -92,14 +92,129 @@ const ANALYSIS_RESPONSE_SCHEMA = {
   ],
 };
 
+const UNIT_CARDINAL_MAP: Record<string, number> = {
+  nol: 0,
+  satu: 1,
+  dua: 2,
+  tiga: 3,
+  empat: 4,
+  lima: 5,
+  enam: 6,
+  tujuh: 7,
+  delapan: 8,
+  sembilan: 9,
+};
+
+function parseIndonesianCardinalWords(rawPhrase: string): number | null {
+  const tokens = rawPhrase.toLowerCase().trim().split(/\s+/);
+  if (tokens.length === 0) return null;
+
+  let total = 0;
+  let i = 0;
+
+  if (tokens[i] === "seratus") {
+    total += 100;
+    i += 1;
+  } else if (
+    i + 1 < tokens.length &&
+    tokens[i] in UNIT_CARDINAL_MAP &&
+    tokens[i + 1] === "ratus"
+  ) {
+    const hundreds = UNIT_CARDINAL_MAP[tokens[i]];
+    if (hundreds === 0) return null;
+    total += hundreds * 100;
+    i += 2;
+  }
+
+  if (i >= tokens.length) {
+    return total;
+  }
+
+  if (tokens[i] === "sepuluh" && i === tokens.length - 1) {
+    return total + 10;
+  }
+  if (tokens[i] === "sebelas" && i === tokens.length - 1) {
+    return total + 11;
+  }
+  if (
+    i + 1 < tokens.length &&
+    tokens[i] in UNIT_CARDINAL_MAP &&
+    tokens[i + 1] === "belas" &&
+    i + 2 === tokens.length
+  ) {
+    const ones = UNIT_CARDINAL_MAP[tokens[i]];
+    if (ones < 2) return null;
+    return total + 10 + ones;
+  }
+
+  if (
+    i + 1 < tokens.length &&
+    tokens[i] in UNIT_CARDINAL_MAP &&
+    tokens[i + 1] === "puluh"
+  ) {
+    const tens = UNIT_CARDINAL_MAP[tokens[i]];
+    if (tens < 2) return null;
+    total += tens * 10;
+    i += 2;
+  }
+
+  if (i >= tokens.length) {
+    return total;
+  }
+
+  if (i === tokens.length - 1 && tokens[i] in UNIT_CARDINAL_MAP) {
+    const ones = UNIT_CARDINAL_MAP[tokens[i]];
+    if (total > 0 && ones === 0) return null;
+    return total + ones;
+  }
+
+  return null;
+}
+
+const INDONESIAN_NUMBER_UNIT_PATTERN = new RegExp(
+  "\\b(salah\\s+)?" +
+    "(" +
+    "(?:seratus|(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+ratus)" +
+    "(?:\\s+(?:sepuluh|sebelas|(?:dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+belas|(?:dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+puluh(?:\\s+(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan))?|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan))?" +
+    "|sepuluh|sebelas" +
+    "|(?:dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+belas" +
+    "|(?:dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\\s+puluh(?:\\s+(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan))?" +
+    "|nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan" +
+    ")" +
+    "(?![-\\w])\\s+" +
+    "(alat|stasiun|blok|perangkat|pt|estate|satelit|jam|hari|menit|detik|cm|mm|persen|anomali|kali|titik|wilayah|lokasi|sensor)\\b",
+  "gi"
+);
+
+/**
+ * Converts spelled-out Indonesian cardinal numbers before operational units
+ * into Arabic digits while keeping idioms like "salah satu" untouched.
+ */
+export function normalizeIndonesianCountWords(text: string): string {
+  return text.replace(
+    INDONESIAN_NUMBER_UNIT_PATTERN,
+    (fullMatch, salahPrefix: string | undefined, numPhrase: string, unit: string) => {
+      if (salahPrefix) {
+        return fullMatch;
+      }
+      const value = parseIndonesianCardinalWords(numPhrase);
+      if (value === null) {
+        return fullMatch;
+      }
+      return `${value} ${unit}`;
+    }
+  );
+}
+
 /**
  * Sanitizes text to strictly comply with Bahasa Indonesia polos rules:
  * strips em dashes, en dashes, double hyphens, normalizes '%' spacing,
- * removes '&' and Latin abbreviations, and cleans excess whitespace.
+ * enforces numeric digits before operational units, removes '&' and
+ * Latin abbreviations, and cleans excess whitespace.
  */
 export function sanitizePlainIndonesian(text: string): string {
   if (!text) return "";
-  let cleaned = text
+  let cleaned = normalizeIndonesianCountWords(text)
     .replace(/\u2014/g, ", ")
     .replace(/\u2013/g, ", ")
     .replace(/\s*--\s*/g, ", ")
@@ -628,7 +743,7 @@ async function callGeminiWithTimeout(
     (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() ||
     DEFAULT_GEMINI_MODEL;
   const ai = new GoogleGenAI({ apiKey });
-  const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini):\n${JSON.stringify(
+  const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini; tulis semua angka, jumlah alat, durasi, dan nilai sensor tetap memakai digit numerik, bukan kata seperti satu, dua, atau tiga):\n${JSON.stringify(
     factsPayload
   )}`;
 
