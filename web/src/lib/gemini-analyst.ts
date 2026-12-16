@@ -59,6 +59,7 @@ ATURAN WAJIB BAHASA INDONESIA POLOS (EYD & RASA):
    - Tanggal penuh: "15 Desember 2026" (tanpa koma, tanpa singkatan).
    - Waktu bertitik dengan WIB: "00.06 WIB" (bukan 00:06).
    - Desimal memakai koma: "-32,8 cm" atau "12,4 mm" (bukan titik desimal).
+   - Angka negatif dan positif WAJIB memakai tanda "-" atau "+" menempel langsung di depan digit tanpa spasi: "-45,1 cm", "-28,3 cm", "+12,4 cm". DILARANG mengeja tanda angka menjadi kata seperti "minus 45,1 cm", "negatif 28,3 cm", "plus 12,4 cm", atau "positif 12,4 cm".
    - Persen menempel langsung ke angka: "66,8%" (tanpa spasi sebelum %).
    - WAJIB memakai digit numerik (0, 1, 2, 3, 7, 24, 57) untuk semua angka, jumlah, durasi, pengukuran, indeks, persentase, dan ambang batas. Jangan pernah mengeja angka menjadi kata. Contoh benar: "2 alat", "1 stasiun", "7 hari", "24 jam", "57 stasiun", "-38,0 cm", "PP 57/2016". Contoh salah yang DILARANG: "dua alat", "satu stasiun", "tujuh hari", "dua puluh empat jam", "lima puluh tujuh stasiun".
 5. LARANGAN KERAS:
@@ -210,14 +211,29 @@ export function normalizeIndonesianCountWords(text: string): string {
 }
 
 /**
+ * Normalizes spelled-out or Unicode signed numbers into ASCII '-' / '+'
+ * attached directly to the numeric digits (e.g. "minus 45,1 cm" -> "-45,1 cm").
+ */
+export function normalizeSignedNumbers(text: string): string {
+  return text
+    .replace(/\u2212\s*(\d)/g, "-$1")
+    .replace(/\b(?:minus|negatif)\s+(?:[-\u2212]\s*)?(\d+(?:[.,]\d+)?)/gi, "-$1")
+    .replace(/\bplus\s+(?:\+\s*)?(\d+(?:[.,]\d+)?)/gi, "+$1")
+    .replace(
+      /\bpositif\s+(?:\+\s*)?(\d+(?:[.,]\d+)?)(?=\s*(?:(?:cm|mm|persen)\b|%))/gi,
+      "+$1"
+    );
+}
+
+/**
  * Sanitizes text to strictly comply with Bahasa Indonesia polos rules:
  * strips em dashes, en dashes, double hyphens, normalizes '%' spacing,
- * enforces numeric digits before operational units, removes '&' and
+ * enforces numeric digits and ASCII sign prefixes, removes '&' and
  * Latin abbreviations, and cleans excess whitespace.
  */
 export function sanitizePlainIndonesian(text: string): string {
   if (!text) return "";
-  let cleaned = normalizeIndonesianCountWords(text)
+  let cleaned = normalizeSignedNumbers(normalizeIndonesianCountWords(text))
     .replace(/\u2014/g, ", ")
     .replace(/\u2013/g, ", ")
     .replace(/\s*--\s*/g, ", ")
@@ -303,6 +319,21 @@ function sanitizeDeterministicResult(
     source: "rule",
     ...(cleanReason ? { fallbackReason: cleanReason } : {}),
     generatedAtIso: res.generatedAtIso,
+  };
+}
+
+function sanitizePlainAnalysis(res: PlainAnalysisResult): PlainAnalysisResult {
+  const cleanReason = res.fallbackReason
+    ? sanitizePlainIndonesian(res.fallbackReason)
+    : undefined;
+
+  return {
+    ...res,
+    ringkasanUtama: sanitizePlainIndonesian(res.ringkasanUtama),
+    analisisHidrologi: sanitizePlainIndonesian(res.analisisHidrologi),
+    catatanPerangkat: sanitizePlainIndonesian(res.catatanPerangkat),
+    langkahLapangan: res.langkahLapangan.map(sanitizePlainIndonesian),
+    ...(cleanReason ? { fallbackReason: cleanReason } : {}),
   };
 }
 
@@ -746,7 +777,7 @@ async function callGeminiWithTimeout(
     (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() ||
     DEFAULT_GEMINI_MODEL;
   const ai = new GoogleGenAI({ apiKey });
-  const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini; tulis semua angka, jumlah alat, durasi, dan nilai sensor tetap memakai digit numerik, bukan kata seperti satu, dua, atau tiga):\n${JSON.stringify(
+  const promptText = `Buat ringkasan operasional Bahasa Indonesia polos berdasarkan fakta terverifikasi berikut (jangan mengarang angka di luar data ini; tulis semua angka, jumlah alat, durasi, dan nilai sensor tetap memakai digit numerik, bukan kata seperti satu, dua, atau tiga; untuk angka negatif atau positif wajib pakai tanda - atau + menempel di depan digit seperti -45,1 cm, bukan kata minus atau negatif):\n${JSON.stringify(
     factsPayload
   )}`;
 
@@ -814,7 +845,7 @@ export async function generateOverviewAnalysis(
   payload: OverviewPayload,
   options?: { forceRefresh?: boolean }
 ): Promise<{ analysis: PlainAnalysisResult; cached: boolean }> {
-  const cacheKey = `analysis:overview:${payload.range}:${payload.generatedAtIso}`;
+  const cacheKey = `analysis:overview:v2:${payload.range}:${payload.generatedAtIso}`;
   const fallback = buildDeterministicOverviewAnalysis(payload);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
@@ -890,7 +921,7 @@ export async function generateOverviewAnalysis(
     }
   );
 
-  return { analysis: value, cached };
+  return { analysis: sanitizePlainAnalysis(value), cached };
 }
 
 export async function generateStationAnalysis(
@@ -899,7 +930,7 @@ export async function generateStationAnalysis(
   anchorTimestamp: string,
   options?: { forceRefresh?: boolean }
 ): Promise<{ analysis: PlainAnalysisResult; cached: boolean }> {
-  const cacheKey = `analysis:station:${station.meta.imei}:${metrics.range}:${anchorTimestamp}`;
+  const cacheKey = `analysis:station:v2:${station.meta.imei}:${metrics.range}:${anchorTimestamp}`;
   const fallback = buildDeterministicStationAnalysis(station, metrics);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
@@ -969,7 +1000,7 @@ export async function generateStationAnalysis(
     }
   );
 
-  return { analysis: value, cached };
+  return { analysis: sanitizePlainAnalysis(value), cached };
 }
 
 export async function generateCompareAnalysis(
@@ -982,7 +1013,7 @@ export async function generateCompareAnalysis(
     .map((e) => e.station.meta.imei)
     .sort()
     .join(",");
-  const cacheKey = `analysis:compare:${keyIds}:${range}:${anchorTimestamp}`;
+  const cacheKey = `analysis:compare:v2:${keyIds}:${range}:${anchorTimestamp}`;
   const fallback = buildDeterministicCompareAnalysis(entries, range);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
@@ -1034,14 +1065,14 @@ export async function generateCompareAnalysis(
     }
   );
 
-  return { analysis: value, cached };
+  return { analysis: sanitizePlainAnalysis(value), cached };
 }
 
 export async function generateAnomaliesAnalysis(
   payload: OverviewPayload,
   options?: { forceRefresh?: boolean }
 ): Promise<{ analysis: PlainAnalysisResult; cached: boolean }> {
-  const cacheKey = `anomalies:overview:${payload.generatedAtIso}`;
+  const cacheKey = `anomalies:overview:v2:${payload.generatedAtIso}`;
   const fallback = buildDeterministicAnomaliesAnalysis(payload);
 
   if (!(process.env.GEMINI_API_KEY || "").trim()) {
@@ -1162,5 +1193,5 @@ export async function generateAnomaliesAnalysis(
     }
   );
 
-  return { analysis: value, cached };
+  return { analysis: sanitizePlainAnalysis(value), cached };
 }

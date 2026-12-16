@@ -43,6 +43,7 @@ import {
   generateAnomaliesAnalysis,
   generateOverviewAnalysis,
   generateStationAnalysis,
+  normalizeSignedNumbers,
   sanitizePlainIndonesian,
 } from "../gemini-analyst";
 import type { HourlyPoint, PlainAnalysisResult, StationMeta } from "../types";
@@ -543,7 +544,21 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
     );
   });
 
-  it("passes explicit numeric-digit instructions in Gemini systemInstruction and prompt contents", async () => {
+  it("sanitizePlainIndonesian converts spelled-out negative and positive words to signed symbols attached to digits", () => {
+    const exactCase =
+      "Blok K67 berada pada zona kering dengan TMAT minus 45,1 cm dan melewati ambang batas PP 57/2016. Blok G72 berada pada zona ideal dengan TMAT minus 28,3 cm.";
+    expect(sanitizePlainIndonesian(exactCase)).toBe(
+      "Blok K67 berada pada zona kering dengan TMAT -45,1 cm dan melewati ambang batas PP 57/2016. Blok G72 berada pada zona ideal dengan TMAT -28,3 cm."
+    );
+
+    const variants =
+      "Ambang batas minus 40 cm sampai minus 10 cm, stasiun A negatif 32,5 cm, kemarin minus empat puluh lima cm, naik plus 12,4 cm, tren positif 2,5 cm/hari, dan naik positif 12,5%. Pembacaan \u221245,1 cm perlu cek. Dampak positif 3 langkah dan TMAT min 45,1 cm tetap aman.";
+    expect(normalizeSignedNumbers(sanitizePlainIndonesian(variants))).toBe(
+      "Ambang batas -40 cm sampai -10 cm, stasiun A -32,5 cm, kemarin -45 cm, naik +12,4 cm, tren +2,5 cm/hari, dan naik +12,5%. Pembacaan -45,1 cm perlu cek. Dampak positif 3 langkah dan TMAT min 45,1 cm tetap aman."
+    );
+  });
+
+  it("passes explicit numeric-digit and signed-number instructions in Gemini systemInstruction and prompt contents", async () => {
     const prevKey = process.env.GEMINI_API_KEY;
     process.env.GEMINI_API_KEY = "dummy-test-key";
     try {
@@ -554,10 +569,12 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
 
       generateContentMock.mockResolvedValueOnce({
         text: JSON.stringify({
-          ringkasanUtama: "Sebanyak dua alat perlu dicek selama tujuh hari.",
-          analisisHidrologi: "TMAT -25,0 cm aman.",
+          ringkasanUtama:
+            "Sebanyak dua alat perlu dicek selama tujuh hari dengan TMAT minus 45,1 cm.",
+          analisisHidrologi:
+            "Blok G72 berada pada zona ideal dengan TMAT minus 28,3 cm dan naik plus 5,2 cm.",
           catatanPerangkat: "1 stasiun aktif.",
-          langkahLapangan: ["Periksa dua blok prioritas."],
+          langkahLapangan: ["Periksa dua blok prioritas pada kedalaman minus 40 cm."],
         }),
       });
 
@@ -567,10 +584,16 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         config?: { systemInstruction?: string };
       };
       expect(callArg.config?.systemInstruction).toContain("digit numerik");
+      expect(callArg.config?.systemInstruction).toContain("DILARANG mengeja tanda angka");
       expect(callArg.contents).toContain("digit numerik");
+      expect(callArg.contents).toContain("bukan kata minus atau negatif");
       expect(res.analysis.ringkasanUtama).toContain("2 alat");
       expect(res.analysis.ringkasanUtama).toContain("7 hari");
+      expect(res.analysis.ringkasanUtama).toContain("TMAT -45,1 cm");
+      expect(res.analysis.analisisHidrologi).toContain("TMAT -28,3 cm");
+      expect(res.analysis.analisisHidrologi).toContain("+5,2 cm");
       expect(res.analysis.langkahLapangan[0]).toContain("2 blok");
+      expect(res.analysis.langkahLapangan[0]).toContain("-40 cm");
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;
