@@ -75,13 +75,24 @@ export interface AnomalyItem {
     | "flatline"
     | "threshold"
     | "rain_no_response"
-    | "gps_unlocked";
+    | "gps_unlocked"
+    | "rise_no_rain"
+    | "drop_during_rain";
   severity: "info" | "warning" | "critical";
   title: string;
   detail: string;
   valueCm?: number | null;
+  startValueCm?: number | null;
   deltaCm?: number | null;
+  rainMm?: number | null;
   durationHours?: number | null;
+}
+
+export type AnomalyFilterKind = "all" | AnomalyItem["kind"];
+
+export interface FleetAnomalyRow {
+  station: StationSummary;
+  anomaly: AnomalyItem;
 }
 
 export interface HydrologyMetrics {
@@ -152,6 +163,7 @@ export interface StationSummary {
   lastSoilMoisturePct: number | null;
   gps: GpsStatus;
   anomaliesCount7d: number;
+  anomalies7d: AnomalyItem[];
   hasFlatline7d: boolean;
 }
 
@@ -190,6 +202,10 @@ export interface OverviewTotals {
   rainActive24hCount: number;
   gpsLockedCount: number;
   gpsUnlockedCount: number;
+  totalAnomalies7d: number;
+  affectedStations7d: number;
+  riseNoRainCount7d: number;
+  dropDuringRainCount7d: number;
 }
 
 export interface OverviewHighlights {
@@ -237,7 +253,7 @@ export interface AnalysisRequest {
   imei?: string;
   imeis?: string[];
   range: TimeRange;
-  mode?: "station" | "compare" | "overview";
+  mode?: "station" | "compare" | "overview" | "anomalies";
   forceRefresh?: boolean;
 }
 

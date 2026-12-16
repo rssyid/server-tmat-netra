@@ -38,10 +38,12 @@ const TREND_LABELS: Record<HydrologyMetrics["trendDirection"], string> = {
 };
 
 const ANOMALY_KIND_LABELS: Record<AnomalyItem["kind"], string> = {
+  rise_no_rain: "Naik tanpa hujan",
+  drop_during_rain: "Turun saat hujan",
+  rain_no_response: "Hujan tanpa respons TMAT",
   flatline: "Pembacaan datar (flatline)",
   spike: "Lonjakan mendadak",
   drop: "Penurunan mendadak",
-  rain_no_response: "Hujan tanpa respons TMAT",
   gps_unlocked: "GPS belum lock",
   gap: "Jeda kirim data",
   threshold: "Melewati batas zona",
@@ -407,11 +409,20 @@ export function StationAnalysisPanel({
                     className={`font-telemetry flex flex-wrap items-center gap-3 pt-1 text-xs font-medium ${colors.text}`}
                   >
                     <span>Waktu: {anomaly.labelWib}</span>
+                    {anomaly.startValueCm !== undefined &&
+                      anomaly.startValueCm !== null && (
+                        <span>
+                          Awal: {formatDecimalId(anomaly.startValueCm, 1)} cm
+                        </span>
+                      )}
                     {anomaly.valueCm !== undefined && anomaly.valueCm !== null && (
                       <span>Nilai: {formatDecimalId(anomaly.valueCm, 1)} cm</span>
                     )}
                     {anomaly.deltaCm !== undefined && anomaly.deltaCm !== null && (
                       <span>Perubahan: {formatSignedCm(anomaly.deltaCm, "cm")}</span>
+                    )}
+                    {anomaly.rainMm !== undefined && anomaly.rainMm !== null && (
+                      <span>Hujan: {formatDecimalId(anomaly.rainMm, 1)} mm</span>
                     )}
                     {anomaly.durationHours !== undefined &&
                       anomaly.durationHours !== null && (

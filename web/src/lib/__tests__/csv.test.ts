@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { computeHydrologyMetrics, resolveGpsStatus } from "../analysis";
 import {
+  buildAnomaliesCsv,
   buildCompareCsv,
   buildOverviewCsv,
   buildStationSeriesCsv,
 } from "../csv";
-import type { ComparePayload, HourlyPoint, StationSummary } from "../types";
+import type {
+  AnomalyItem,
+  ComparePayload,
+  FleetAnomalyRow,
+  HourlyPoint,
+  StationSummary,
+} from "../types";
 
 const SAMPLE_SERIES: HourlyPoint[] = [
   {
@@ -65,6 +72,7 @@ function makeStation(
     lastSoilMoisturePct: 66.8,
     gps: resolveGpsStatus(SAMPLE_SERIES, null),
     anomaliesCount7d: 0,
+    anomalies7d: [],
     hasFlatline7d: false,
   };
 }
@@ -125,5 +133,40 @@ describe("CSV export builders (UTF-8 BOM & RFC 4180 escaping)", () => {
     expect(lines).toHaveLength(3); // header + 1 timestamp row + 1 summary row
     expect(lines[0]).toContain("PLD PLDK D28 (865800051111111) - TMAT (cm)");
     expect(lines[0]).toContain("BAS BAS A07 (865800052222222) - Kelembaban Tanah (%)");
+  });
+
+  it("builds fleet anomalies CSV with BOM, headers, and escaped fields", () => {
+    const st = makeStation("PLD", "PLDK", "D28", "865800051111111");
+    const anomaly: AnomalyItem = {
+      id: "rise-no-rain-1",
+      timestampIso: "2026-12-15T06:00:00.000Z",
+      labelWib: "15 Des, 13.00",
+      kind: "rise_no_rain",
+      severity: "critical",
+      title: 'TMAT naik tanpa hujan, "prioritas"',
+      detail: "TMAT naik 12,5 cm dalam 4 jam tanpa hujan.",
+      startValueCm: -38.0,
+      valueCm: -25.5,
+      deltaCm: 12.5,
+      rainMm: 0.0,
+    };
+    const rows: FleetAnomalyRow[] = [{ station: st, anomaly }];
+
+    const csv = buildAnomaliesCsv(rows);
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    const lines = csv.slice(1).split("\r\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(
+      "Waktu (WIB),Timestamp,Kode Stasiun,Nama Alat,PT / Perusahaan,Kategori,Level,TMAT Awal (cm),TMAT Kejadian (cm),Perubahan (cm),Hujan (mm),Judul,Detail,Link Detail"
+    );
+    expect(lines[1]).toContain("865800051111111");
+    expect(lines[1]).toContain("Naik tanpa hujan");
+    expect(lines[1]).toContain("Kritis");
+    expect(lines[1]).toContain("-38.0,-25.5,12.5,0.0");
+    expect(lines[1]).toContain('"TMAT naik tanpa hujan, ""prioritas"""');
+
+    const emptyCsv = buildAnomaliesCsv([]);
+    expect(emptyCsv.startsWith("\uFEFF")).toBe(true);
+    expect(emptyCsv.slice(1).split("\r\n")).toHaveLength(1);
   });
 });

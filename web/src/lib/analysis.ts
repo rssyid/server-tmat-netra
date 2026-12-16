@@ -16,6 +16,7 @@ import type {
   CompareStationEntry,
   DailyCount,
   DeliveryStatus,
+  FleetAnomalyRow,
   GpsStatus,
   HourlyPoint,
   HydrologyMetrics,
@@ -433,6 +434,275 @@ function evaluateRainResponse(
   )} cm dalam 6 jam.`;
 }
 
+function detectRiseNoRainAnomalies(
+  sorted: HourlyPoint[],
+  validTmat: Array<HourlyPoint & { valueCm: number }>
+): AnomalyItem[] {
+  interface RiseCandidate {
+    curr: HourlyPoint & { valueCm: number };
+    basePt: HourlyPoint & { valueCm: number };
+    delta: number;
+    rainSum: number;
+  }
+
+  const candidates: RiseCandidate[] = [];
+
+  for (let i = 1; i < validTmat.length; i += 1) {
+    const curr = validTmat[i];
+    let bestForCurr: RiseCandidate | null = null;
+
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const basePt = validTmat[j];
+      const dtMs = curr.timestampMs - basePt.timestampMs;
+      if (dtMs <= 0) continue;
+      if (dtMs > 6 * 3_600_000) break;
+
+      const delta = curr.valueCm - basePt.valueCm;
+      if (delta < 5.0) continue;
+
+      const rainWindowStart = basePt.timestampMs - 12 * 3_600_000;
+      let nonNullRainCount = 0;
+      let rainSum = 0;
+      for (const pt of sorted) {
+        if (pt.timestampMs < rainWindowStart) continue;
+        if (pt.timestampMs > curr.timestampMs) break;
+        if (pt.rainMmHour !== null && Number.isFinite(pt.rainMmHour)) {
+          nonNullRainCount += 1;
+          rainSum += Math.max(0, pt.rainMmHour);
+        }
+      }
+
+      if (nonNullRainCount >= 1 && rainSum <= 0.5 + 1e-9) {
+        if (
+          !bestForCurr ||
+          delta > bestForCurr.delta ||
+          (delta === bestForCurr.delta &&
+            basePt.timestampMs < bestForCurr.basePt.timestampMs)
+        ) {
+          bestForCurr = { curr, basePt, delta, rainSum };
+        }
+      }
+    }
+
+    if (bestForCurr) {
+      candidates.push(bestForCurr);
+    }
+  }
+
+  if (candidates.length === 0) return [];
+
+  // Deduplicate overlapping events within 12 hours keeping the peak +deltaCm
+  const byPeak = [...candidates].sort((a, b) => {
+    if (b.delta !== a.delta) return b.delta - a.delta;
+    return a.curr.timestampMs - b.curr.timestampMs;
+  });
+
+  const kept: RiseCandidate[] = [];
+  for (const cand of byPeak) {
+    const overlaps = kept.some(
+      (k) => Math.abs(cand.curr.timestampMs - k.curr.timestampMs) <= 12 * 3_600_000
+    );
+    if (!overlaps) {
+      kept.push(cand);
+    }
+  }
+
+  kept.sort((a, b) => a.curr.timestampMs - b.curr.timestampMs);
+
+  return kept.map(({ curr, basePt, delta, rainSum }) => {
+    const deltaRounded = round1(delta);
+    const startRounded = round1(basePt.valueCm);
+    const endRounded = round1(curr.valueCm);
+    const rainRounded = round1(rainSum);
+    const durationHours = Math.max(
+      1,
+      Math.round((curr.timestampMs - basePt.timestampMs) / 3_600_000)
+    );
+    return {
+      id: `rise-no-rain-${curr.timestampMs}`,
+      timestampIso: curr.timestampIso,
+      labelWib: curr.labelWib,
+      kind: "rise_no_rain",
+      severity: delta >= 12 ? "critical" : "warning",
+      title: "TMAT naik tanpa hujan",
+      detail: `TMAT naik ${formatDecimalId(deltaRounded)} cm (dari ${formatDecimalId(
+        startRounded
+      )} cm menjadi ${formatDecimalId(
+        endRounded
+      )} cm) dalam ${durationHours} jam dengan hujan 12 jam terakhir ${formatDecimalId(
+        rainRounded
+      )} mm.`,
+      valueCm: endRounded,
+      startValueCm: startRounded,
+      deltaCm: deltaRounded,
+      rainMm: rainRounded,
+      durationHours,
+    };
+  });
+}
+
+function detectDropDuringRainAnomalies(
+  sorted: HourlyPoint[],
+  validTmat: Array<HourlyPoint & { valueCm: number }>
+): AnomalyItem[] {
+  const rainPts = sorted.filter(
+    (pt): pt is HourlyPoint & { rainMmHour: number } =>
+      pt.rainMmHour !== null &&
+      Number.isFinite(pt.rainMmHour) &&
+      pt.rainMmHour > 0
+  );
+  if (rainPts.length === 0 || validTmat.length === 0) return [];
+
+  interface RainCluster {
+    startPt: HourlyPoint;
+    endPt: HourlyPoint;
+    rainSum: number;
+  }
+
+  const clusters: RainCluster[] = [];
+  let current: RainCluster | null = null;
+  for (const pt of rainPts) {
+    if (
+      !current ||
+      pt.timestampMs - current.endPt.timestampMs > 6 * 3_600_000 ||
+      pt.timestampMs - current.startPt.timestampMs > 6 * 3_600_000
+    ) {
+      if (current) clusters.push(current);
+      current = { startPt: pt, endPt: pt, rainSum: pt.rainMmHour };
+    } else {
+      current.endPt = pt;
+      current.rainSum += pt.rainMmHour;
+    }
+  }
+  if (current) clusters.push(current);
+
+  interface DropCandidate {
+    startPt: HourlyPoint;
+    endPt: HourlyPoint;
+    peakDropPt: HourlyPoint & { valueCm: number };
+    baseVal: number;
+    minAfter: number;
+    delta: number;
+    rainSum: number;
+    windowEndMs: number;
+  }
+
+  const candidates: DropCandidate[] = [];
+
+  for (const cluster of clusters) {
+    if (cluster.rainSum < 5.0) continue;
+
+    const { startPt, endPt, rainSum } = cluster;
+    const preStartPts = validTmat.filter(
+      (p) =>
+        p.timestampMs >= startPt.timestampMs - 2 * 3_600_000 &&
+        p.timestampMs <= startPt.timestampMs
+    );
+    const basePool =
+      preStartPts.length > 0
+        ? preStartPts
+        : validTmat.filter(
+            (p) =>
+              p.timestampMs >= startPt.timestampMs - 2 * 3_600_000 &&
+              p.timestampMs <= startPt.timestampMs + 1 * 3_600_000
+          );
+
+    const baseVal = computeMedian(basePool.map((p) => p.valueCm));
+    if (baseVal === null) continue;
+
+    const windowEndMs = endPt.timestampMs + 6 * 3_600_000;
+    const afterPts = validTmat.filter(
+      (p) => p.timestampMs > startPt.timestampMs && p.timestampMs <= windowEndMs
+    );
+    if (afterPts.length === 0) continue;
+
+    let peakDropPt = afterPts[0];
+    let minAfter = afterPts[0].valueCm;
+    let maxAfter = afterPts[0].valueCm;
+    for (const pt of afterPts) {
+      if (pt.valueCm < minAfter) {
+        minAfter = pt.valueCm;
+        peakDropPt = pt;
+      }
+      if (pt.valueCm > maxAfter) {
+        maxAfter = pt.valueCm;
+      }
+    }
+
+    const delta = minAfter - baseVal;
+    if (delta <= -3.0 && maxAfter - baseVal < 1.0) {
+      candidates.push({
+        startPt,
+        endPt,
+        peakDropPt,
+        baseVal,
+        minAfter,
+        delta,
+        rainSum,
+        windowEndMs,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return [];
+
+  // Deduplicate overlapping/redundant drop_during_rain on the same rain event keeping peak drop
+  const byStrongest = [...candidates].sort((a, b) => {
+    if (a.delta !== b.delta) return a.delta - b.delta;
+    return b.rainSum - a.rainSum;
+  });
+
+  const kept: DropCandidate[] = [];
+  for (const cand of byStrongest) {
+    const overlaps = kept.some((k) => {
+      const samePeak = cand.peakDropPt.timestampMs === k.peakDropPt.timestampMs;
+      const windowsOverlap =
+        cand.startPt.timestampMs <= k.windowEndMs &&
+        k.startPt.timestampMs <= cand.windowEndMs;
+      const nearPeak =
+        Math.abs(cand.peakDropPt.timestampMs - k.peakDropPt.timestampMs) <=
+        6 * 3_600_000;
+      return samePeak || windowsOverlap || nearPeak;
+    });
+    if (!overlaps) {
+      kept.push(cand);
+    }
+  }
+
+  kept.sort((a, b) => a.peakDropPt.timestampMs - b.peakDropPt.timestampMs);
+
+  return kept.map(
+    ({ startPt, endPt, peakDropPt, baseVal, minAfter, delta, rainSum }) => {
+      const baseRounded = round1(baseVal);
+      const minRounded = round1(minAfter);
+      const deltaRounded = round1(delta);
+      const rainRounded = round1(rainSum);
+      const durationHours = Math.max(
+        1,
+        Math.round((endPt.timestampMs - startPt.timestampMs) / 3_600_000) || 1
+      );
+      return {
+        id: `drop-during-rain-${peakDropPt.timestampMs}`,
+        timestampIso: peakDropPt.timestampIso,
+        labelWib: peakDropPt.labelWib,
+        kind: "drop_during_rain",
+        severity: delta <= -8 || rainSum >= 15 ? "critical" : "warning",
+        title: "TMAT turun saat hujan",
+        detail: `TMAT turun ${formatDecimalId(
+          Math.abs(deltaRounded)
+        )} cm (dari ${formatDecimalId(baseRounded)} cm menjadi ${formatDecimalId(
+          minRounded
+        )} cm) saat hujan ${formatDecimalId(rainRounded)} mm.`,
+        valueCm: minRounded,
+        startValueCm: baseRounded,
+        deltaCm: deltaRounded,
+        rainMm: rainRounded,
+        durationHours,
+      };
+    }
+  );
+}
+
 export function computeHydrologyMetrics(
   series: HourlyPoint[],
   range: TimeRange,
@@ -670,6 +940,10 @@ export function computeHydrologyMetrics(
 
   const rainResponseNote = evaluateRainResponse(sorted, anomalies);
 
+  // 3b. Rise without rain & drop during rain anomalies
+  anomalies.push(...detectRiseNoRainAnomalies(sorted, validTmat));
+  anomalies.push(...detectDropDuringRainAnomalies(sorted, validTmat));
+
   // 4. Soil moisture summary
   let latestSoilMoisturePct: number | null = null;
   let minSoilMoisturePct: number | null = null;
@@ -886,6 +1160,7 @@ export function buildStationSummary(
     lastSoilMoisturePct,
     gps,
     anomaliesCount7d: metrics7d.anomalyCount,
+    anomalies7d: metrics7d.anomalies,
     hasFlatline7d,
   };
 }
@@ -1051,6 +1326,10 @@ export function buildOverviewPayload(
   let rainActive24hCount = 0;
   let gpsLockedCount = 0;
   let gpsUnlockedCount = 0;
+  let totalAnomalies7d = 0;
+  let affectedStations7d = 0;
+  let riseNoRainCount7d = 0;
+  let dropDuringRainCount7d = 0;
   const tmatVals: number[] = [];
 
   for (const st of sortedStations) {
@@ -1073,6 +1352,16 @@ export function buildOverviewPayload(
     if (st.rain24hMm > 0) rainActive24hCount += 1;
     if (st.gps.isLocked) gpsLockedCount += 1;
     else gpsUnlockedCount += 1;
+
+    const stationAnomalies = st.anomalies7d ?? [];
+    totalAnomalies7d += stationAnomalies.length;
+    if (stationAnomalies.length >= 1) {
+      affectedStations7d += 1;
+    }
+    for (const anomaly of stationAnomalies) {
+      if (anomaly.kind === "rise_no_rain") riseNoRainCount7d += 1;
+      else if (anomaly.kind === "drop_during_rain") dropDuringRainCount7d += 1;
+    }
   }
 
   const totals: OverviewTotals = {
@@ -1093,6 +1382,10 @@ export function buildOverviewPayload(
     rainActive24hCount,
     gpsLockedCount,
     gpsUnlockedCount,
+    totalAnomalies7d,
+    affectedStations7d,
+    riseNoRainCount7d,
+    dropDuringRainCount7d,
   };
 
   const highlights: OverviewHighlights = {
@@ -1151,7 +1444,18 @@ export function buildDeterministicOverviewAnalysis(
   const analisisHidrologi = `Rata-rata TMAT seluruh blok tercatat ${avgTmatText}. Sebanyak ${totals.dryCount} blok berada di zona kering di bawah -40 cm, ${totals.idealCount} blok di zona ideal, dan ${totals.wetCount} blok sangat dangkal. Dalam 24 jam terakhir, ${totals.rainActive24hCount} stasiun mencatat curah hujan.`;
 
   const flatlineCount = stations.filter((s) => s.hasFlatline7d).length;
-  const catatanPerangkat = `Sebanyak ${totals.gpsLockedCount} perangkat memiliki kunci GPS aktif dan ${totals.gpsUnlockedCount} perangkat memakai koordinat referensi Netra360. Dalam 7 hari terakhir, ${flatlineCount} stasiun sempat mengalami pembacaan datar 12 jam atau lebih.`;
+  const anomalyParts: string[] = [];
+  if (totals.riseNoRainCount7d > 0) {
+    anomalyParts.push(`${totals.riseNoRainCount7d} kejadian TMAT naik tanpa hujan`);
+  }
+  if (totals.dropDuringRainCount7d > 0) {
+    anomalyParts.push(`${totals.dropDuringRainCount7d} kejadian TMAT turun saat hujan`);
+  }
+  const anomalyDetailText =
+    anomalyParts.length > 0
+      ? ` Tercatat pula ${anomalyParts.join(" dan ")} dari total ${totals.totalAnomalies7d} anomali 7 hari.`
+      : "";
+  const catatanPerangkat = `Sebanyak ${totals.gpsLockedCount} perangkat memiliki kunci GPS aktif dan ${totals.gpsUnlockedCount} perangkat memakai koordinat referensi Netra360. Dalam 7 hari terakhir, ${flatlineCount} stasiun sempat mengalami pembacaan datar 12 jam atau lebih.${anomalyDetailText}`;
 
   const langkahLapangan: string[] = [];
   if (highlights.newlyOffline.length > 0) {
@@ -1368,6 +1672,176 @@ export function buildDeterministicCompareAnalysis(
   if (langkahLapangan.length === 0) {
     langkahLapangan.push(
       "Gunakan perbedaan respons hujan antar stasiun ini sebagai acuan pengelolaan blok berdekatan."
+    );
+  }
+
+  return {
+    ringkasanUtama,
+    analisisHidrologi,
+    catatanPerangkat,
+    langkahLapangan,
+    source: "rule",
+    generatedAtIso: new Date().toISOString(),
+  };
+}
+
+const SEVERITY_RANK: Record<AnomalyItem["severity"], number> = {
+  critical: 0,
+  warning: 1,
+  info: 2,
+};
+
+const ANOMALY_KIND_SUMMARY_LABELS: Record<AnomalyItem["kind"], string> = {
+  rise_no_rain: "TMAT naik tanpa hujan",
+  drop_during_rain: "TMAT turun saat hujan",
+  rain_no_response: "hujan tanpa respons TMAT",
+  flatline: "pembacaan datar (flatline)",
+  spike: "lonjakan TMAT mendadak",
+  drop: "penurunan TMAT mendadak",
+  gap: "jeda kirim data",
+  threshold: "TMAT di bawah batas kering",
+  gps_unlocked: "GPS belum terkunci",
+};
+
+/**
+ * Flattens all 7-day station anomalies into sorted fleet rows
+ * (critical -> warning -> info, then newest timestamp descending).
+ */
+export function flattenFleetAnomalies(
+  stations: StationSummary[]
+): FleetAnomalyRow[] {
+  const rows: FleetAnomalyRow[] = [];
+  for (const station of stations) {
+    for (const anomaly of station.anomalies7d ?? []) {
+      rows.push({ station, anomaly });
+    }
+  }
+
+  rows.sort((a, b) => {
+    const sevDiff =
+      SEVERITY_RANK[a.anomaly.severity] - SEVERITY_RANK[b.anomaly.severity];
+    if (sevDiff !== 0) return sevDiff;
+
+    const tsA = Date.parse(a.anomaly.timestampIso);
+    const tsB = Date.parse(b.anomaly.timestampIso);
+    if (Number.isFinite(tsA) && Number.isFinite(tsB) && tsB !== tsA) {
+      return tsB - tsA;
+    }
+    const isoCmp = b.anomaly.timestampIso.localeCompare(a.anomaly.timestampIso);
+    if (isoCmp !== 0) return isoCmp;
+
+    const ptCmp = a.station.meta.pt.localeCompare(b.station.meta.pt, "id");
+    if (ptCmp !== 0) return ptCmp;
+    return a.station.meta.block.localeCompare(b.station.meta.block, "id");
+  });
+
+  return rows;
+}
+
+/**
+ * Builds an instant plain-Indonesian summary for the fleet anomalies workspace.
+ */
+export function buildDeterministicAnomaliesAnalysis(
+  overview: OverviewPayload
+): PlainAnalysisResult {
+  const { totals, stations } = overview;
+  const rows = flattenFleetAnomalies(stations);
+  const generatedDate = formatDateId(overview.generatedAtIso);
+  const generatedTime = formatTimeId(overview.generatedAtIso);
+
+  const criticalCount = rows.filter(
+    (r) => r.anomaly.severity === "critical"
+  ).length;
+
+  const ringkasanUtama =
+    rows.length === 0
+      ? `Tidak ditemukan anomali 7 hari di seluruh ${totals.total} stasiun hingga ${generatedDate} pukul ${generatedTime}. Semua pola bacaan TMAT, hujan, dan pengiriman berada dalam batas normal.`
+      : `Tercatat ${totals.totalAnomalies7d} anomali pada ${totals.affectedStations7d} dari ${totals.total} stasiun selama 7 hari terakhir hingga ${generatedDate} pukul ${generatedTime}. Sebanyak ${criticalCount} kejadian berstatus kritis sehingga perlu ditinjau lebih dulu.`;
+
+  const riseRows = rows
+    .filter((r) => r.anomaly.kind === "rise_no_rain")
+    .sort((a, b) => (b.anomaly.deltaCm ?? 0) - (a.anomaly.deltaCm ?? 0));
+  const dropRows = rows
+    .filter((r) => r.anomaly.kind === "drop_during_rain")
+    .sort((a, b) => (a.anomaly.deltaCm ?? 0) - (b.anomaly.deltaCm ?? 0));
+
+  const riseHighlight =
+    riseRows.length > 0
+      ? `Terdeteksi ${riseRows.length} kejadian TMAT naik tanpa hujan di ${
+          new Set(riseRows.map((r) => r.station.meta.imei)).size
+        } stasiun (puncak di ${riseRows[0].station.meta.pt} ${
+          riseRows[0].station.meta.block
+        } sebesar +${formatDecimalId(riseRows[0].anomaly.deltaCm ?? 0)} cm).`
+      : "Tidak ada kejadian TMAT naik tanpa hujan dalam 7 hari terakhir.";
+
+  const dropHighlight =
+    dropRows.length > 0
+      ? `Terdapat ${dropRows.length} kejadian TMAT turun saat hujan di ${
+          new Set(dropRows.map((r) => r.station.meta.imei)).size
+        } stasiun (terdalam di ${dropRows[0].station.meta.pt} ${
+          dropRows[0].station.meta.block
+        } sebesar ${formatDecimalId(dropRows[0].anomaly.deltaCm ?? 0)} cm).`
+      : "Tidak ada kejadian TMAT turun saat hujan dalam 7 hari terakhir.";
+
+  const analisisHidrologi = `${riseHighlight} ${dropHighlight}`;
+
+  const otherCounts = new Map<AnomalyItem["kind"], number>();
+  for (const r of rows) {
+    if (
+      r.anomaly.kind !== "rise_no_rain" &&
+      r.anomaly.kind !== "drop_during_rain"
+    ) {
+      otherCounts.set(r.anomaly.kind, (otherCounts.get(r.anomaly.kind) ?? 0) + 1);
+    }
+  }
+  const topOthers = Array.from(otherCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+
+  const catatanPerangkat =
+    topOthers.length > 0
+      ? `Kategori anomali lain yang paling sering muncul adalah ${topOthers
+          .map(
+            ([kind, count]) =>
+              `${ANOMALY_KIND_SUMMARY_LABELS[kind]} (${count} kejadian)`
+          )
+          .join(", ")}.`
+      : "Tidak ada anomali perangkat tambahan seperti jeda kirim, pembacaan datar, atau GPS belum terkunci.";
+
+  const langkahLapangan: string[] = [];
+  if (riseRows.length > 0) {
+    const sample = Array.from(
+      new Set(
+        riseRows
+          .slice(0, 3)
+          .map((r) => `${r.station.meta.pt} ${r.station.meta.block}`)
+      )
+    ).join(", ");
+    langkahLapangan.push(
+      `Periksa indikasi aliran masuk dari blok sekitar, penutupan sekat kanal, atau gangguan sensor hujan pada ${sample}.`
+    );
+  }
+  if (dropRows.length > 0) {
+    const sample = Array.from(
+      new Set(
+        dropRows
+          .slice(0, 3)
+          .map((r) => `${r.station.meta.pt} ${r.station.meta.block}`)
+      )
+    ).join(", ");
+    langkahLapangan.push(
+      `Cek kondisi pipa sumur pantau, pintu air terbuka, atau kalibrasi sensor TMAT pada ${sample} karena muka air turun saat hujan.`
+    );
+  }
+  if (topOthers.length > 0) {
+    const [dominantKind, dominantCount] = topOthers[0];
+    langkahLapangan.push(
+      `Tindak lanjuti ${dominantCount} kejadian ${ANOMALY_KIND_SUMMARY_LABELS[dominantKind]} dimulai dari status kritis.`
+    );
+  }
+  if (langkahLapangan.length === 0) {
+    langkahLapangan.push(
+      "Pertahankan jadwal pemantauan harian dan pemeriksaan rutin alat di lapangan."
     );
   }
 

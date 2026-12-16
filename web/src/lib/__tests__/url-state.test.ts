@@ -61,6 +61,7 @@ function makeStation(
       googleMapsUrl: "https://maps.google.com/?q=-1.1,109.5",
     },
     anomaliesCount7d: 0,
+    anomalies7d: [],
     hasFlatline7d: false,
     ...overrides,
   };
@@ -73,8 +74,30 @@ describe("URL state, unified filtering, and smart peer helpers", () => {
       tab: "daftar",
       filters: DEFAULT_DIRECTORY_FILTERS,
       compareImeis: [],
+      anomalyKind: "all",
     });
     expect(serializeOverviewSearchParams(empty)).toBe("");
+  });
+
+  it("round-trips tab=anomali and anomali filter query param, ignoring invalid values", () => {
+    const parsed = parseOverviewSearchParams(
+      new URLSearchParams("tab=anomali&anomali=rise_no_rain&pt=THIP")
+    );
+    expect(parsed.tab).toBe("anomali");
+    expect(parsed.anomalyKind).toBe("rise_no_rain");
+    expect(parsed.filters.pt).toBe("THIP");
+
+    const qs = serializeOverviewSearchParams(parsed);
+    expect(qs).toContain("tab=anomali");
+    expect(qs).toContain("anomali=rise_no_rain");
+    expect(parseOverviewSearchParams(new URLSearchParams(qs))).toEqual(parsed);
+
+    const fallback = parseOverviewSearchParams(
+      new URLSearchParams("tab=anomali&anomali=bukan_kategori")
+    );
+    expect(fallback.tab).toBe("anomali");
+    expect(fallback.anomalyKind).toBe("all");
+    expect(serializeOverviewSearchParams(fallback)).toBe("tab=anomali");
   });
 
   it("round-trips non-default state and caps compare IMEIs at 4 unique entries", () => {

@@ -12,12 +12,14 @@ import {
   type KeyboardEvent,
 } from "react";
 import type {
+  AnomalyFilterKind,
   DeliveryStatus,
   OverviewPayload,
   PlainAnalysisResult,
   StationSummary,
   TmatZone,
 } from "@/lib/types";
+import { flattenFleetAnomalies } from "@/lib/analysis";
 import {
   formatDecimalId,
   formatPercentId,
@@ -34,6 +36,7 @@ import {
   type OverviewTab,
   type SortOption,
 } from "@/lib/url-state";
+import { AnomalyOverviewPanel } from "./AnomalyOverviewPanel";
 import { CompareDock } from "./CompareDock";
 import { Navbar } from "./Navbar";
 import { PtSummaryTable } from "./PtSummaryTable";
@@ -137,6 +140,7 @@ const OVERVIEW_TABS: { id: OverviewTab; label: string }[] = [
   { id: "daftar", label: "Daftar perangkat" },
   { id: "peta", label: "Peta sebaran" },
   { id: "rekap", label: "Rekap PT" },
+  { id: "anomali", label: "Anomali" },
 ];
 
 export function OverviewClient({
@@ -159,6 +163,9 @@ export function OverviewClient({
   const [compareImeis, setCompareImeis] = useState<string[]>(
     initialUrlState.compareImeis
   );
+  const [anomalyKind, setAnomalyKind] = useState<AnomalyFilterKind>(
+    initialUrlState.anomalyKind
+  );
   const [isAnalysisExpanded, setIsAnalysisExpanded] = useState<boolean>(false);
   const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState<boolean>(false);
   const [compareNotice, setCompareNotice] = useState<string | null>(null);
@@ -166,10 +173,12 @@ export function OverviewClient({
   const lastSerializedRef = useRef<string>(
     serializeOverviewSearchParams(initialUrlState)
   );
+  const workspaceRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Record<OverviewTab, HTMLButtonElement | null>>({
     daftar: null,
     peta: null,
     rekap: null,
+    anomali: null,
   });
 
   const [payload, setPayload] = useState<OverviewPayload | null>(initialData);
@@ -201,6 +210,7 @@ export function OverviewClient({
       setTab(parsed.tab);
       setFilters(parsed.filters);
       setCompareImeis(parsed.compareImeis);
+      setAnomalyKind(parsed.anomalyKind);
     }
   }, [searchParams, searchParamsStr]);
 
@@ -208,12 +218,14 @@ export function OverviewClient({
     (
       nextTab: OverviewTab,
       nextFilters: DirectoryFilters,
-      nextCompare: string[]
+      nextCompare: string[],
+      nextAnomalyKind: AnomalyFilterKind
     ) => {
       const qs = serializeOverviewSearchParams({
         tab: nextTab,
         filters: nextFilters,
         compareImeis: nextCompare,
+        anomalyKind: nextAnomalyKind,
       });
       if (qs === lastSerializedRef.current) return;
       lastSerializedRef.current = qs;
@@ -225,17 +237,17 @@ export function OverviewClient({
   const updateTab = useCallback(
     (nextTab: OverviewTab) => {
       setTab(nextTab);
-      commitUrlState(nextTab, filters, compareImeis);
+      commitUrlState(nextTab, filters, compareImeis, anomalyKind);
     },
-    [commitUrlState, filters, compareImeis]
+    [commitUrlState, filters, compareImeis, anomalyKind]
   );
 
   const updateFilters = useCallback(
     (nextFilters: DirectoryFilters) => {
       setFilters(nextFilters);
-      commitUrlState(tab, nextFilters, compareImeis);
+      commitUrlState(tab, nextFilters, compareImeis, anomalyKind);
     },
-    [commitUrlState, tab, compareImeis]
+    [commitUrlState, tab, compareImeis, anomalyKind]
   );
 
   const updateFilterField = useCallback(
@@ -248,8 +260,16 @@ export function OverviewClient({
 
   const resetFilters = useCallback(() => {
     setFilters(DEFAULT_DIRECTORY_FILTERS);
-    commitUrlState(tab, DEFAULT_DIRECTORY_FILTERS, compareImeis);
-  }, [commitUrlState, tab, compareImeis]);
+    commitUrlState(tab, DEFAULT_DIRECTORY_FILTERS, compareImeis, anomalyKind);
+  }, [commitUrlState, tab, compareImeis, anomalyKind]);
+
+  const updateAnomalyKind = useCallback(
+    (nextKind: AnomalyFilterKind) => {
+      setAnomalyKind(nextKind);
+      commitUrlState(tab, filters, compareImeis, nextKind);
+    },
+    [commitUrlState, tab, filters, compareImeis]
+  );
 
   const toggleCompareImei = useCallback(
     (imei: string) => {
@@ -257,7 +277,7 @@ export function OverviewClient({
       if (compareImeis.includes(imei)) {
         const next = compareImeis.filter((item) => item !== imei);
         setCompareImeis(next);
-        commitUrlState(tab, filters, next);
+        commitUrlState(tab, filters, next, anomalyKind);
         return;
       }
       if (compareImeis.length >= 4) {
@@ -268,16 +288,16 @@ export function OverviewClient({
       }
       const next = [...compareImeis, imei];
       setCompareImeis(next);
-      commitUrlState(tab, filters, next);
+      commitUrlState(tab, filters, next, anomalyKind);
     },
-    [compareImeis, commitUrlState, tab, filters]
+    [compareImeis, commitUrlState, tab, filters, anomalyKind]
   );
 
   const clearCompare = useCallback(() => {
     setCompareNotice(null);
     setCompareImeis([]);
-    commitUrlState(tab, filters, []);
-  }, [commitUrlState, tab, filters]);
+    commitUrlState(tab, filters, [], anomalyKind);
+  }, [commitUrlState, tab, filters, anomalyKind]);
 
   const currentOverviewQuery = useMemo(
     () =>
@@ -285,8 +305,9 @@ export function OverviewClient({
         tab,
         filters,
         compareImeis,
+        anomalyKind,
       }),
-    [tab, filters, compareImeis]
+    [tab, filters, compareImeis, anomalyKind]
   );
 
   useEffect(() => {
@@ -480,6 +501,11 @@ export function OverviewClient({
     return filterAndSortStations(payload.stations, filters);
   }, [payload, filters]);
 
+  const filteredAnomalyCount = useMemo(
+    () => flattenFleetAnomalies(filteredStations).length,
+    [filteredStations]
+  );
+
   const activeFilterCount = useMemo(
     () => countActiveFilters(filters),
     [filters]
@@ -495,12 +521,24 @@ export function OverviewClient({
     updateFilterField("zone", nextZone);
   };
 
+  const handleJumpToAnomalies = () => {
+    setTab("anomali");
+    commitUrlState("anomali", filters, compareImeis, anomalyKind);
+    workspaceRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+    window.setTimeout(() => {
+      tabRefs.current.anomali?.focus({ preventScroll: true });
+    }, 150);
+  };
+
   const handleViewPtInWorkspace = (pt: string, targetTab: OverviewTab) => {
     const nextPt = filters.pt === pt && tab === targetTab ? "Semua" : pt;
     const nextFilters = { ...filters, pt: nextPt };
     setFilters(nextFilters);
     setTab(targetTab);
-    commitUrlState(targetTab, nextFilters, compareImeis);
+    commitUrlState(targetTab, nextFilters, compareImeis, anomalyKind);
   };
 
   const handleTabKeyDown = (
@@ -612,6 +650,24 @@ export function OverviewClient({
                   {payload.totals.dryCount}
                 </span>
                 <span>Blok kering</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleJumpToAnomalies}
+                aria-pressed={tab === "anomali"}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  tab === "anomali"
+                    ? "border-[#0D4A45] bg-[#0D4A45] text-[#FFFFFF]"
+                    : payload.totals.totalAnomalies7d > 0
+                      ? "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E] hover:border-[#92400E]"
+                      : "border-[#6B7E7A] bg-[#FFFFFF] text-[#132422] hover:bg-[#EDF1EE]"
+                }`}
+              >
+                <span className="font-telemetry font-bold">
+                  {payload.totals.totalAnomalies7d}
+                </span>
+                <span>Anomali</span>
               </button>
 
               <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[4px] border border-[#C9D3CE] bg-[#FFFFFF] px-3 py-1.5 text-xs text-[#435350]">
@@ -740,7 +796,12 @@ export function OverviewClient({
                       const nextFilters = { ...filters, status: targetStatus };
                       setFilters(nextFilters);
                       setTab("daftar");
-                      commitUrlState("daftar", nextFilters, compareImeis);
+                      commitUrlState(
+                        "daftar",
+                        nextFilters,
+                        compareImeis,
+                        anomalyKind
+                      );
                     }}
                     className="btn-secondary shrink-0 text-xs sm:text-sm"
                   >
@@ -1306,8 +1367,11 @@ export function OverviewClient({
               </div>
             </section>
 
-            {/* LAPIS 3: Ruang Kerja Bertab (Daftar, Peta, Rekap PT) */}
-            <section aria-label="Ruang kerja pantauan stasiun">
+            {/* LAPIS 3: Ruang Kerja Bertab (Daftar, Peta, Rekap PT, Anomali) */}
+            <section
+              ref={workspaceRef}
+              aria-label="Ruang kerja pantauan stasiun"
+            >
               <div
                 role="tablist"
                 aria-label="Tampilan data stasiun"
@@ -1320,7 +1384,9 @@ export function OverviewClient({
                       ? `Daftar perangkat (${filteredStations.length})`
                       : item.id === "peta"
                         ? `Peta sebaran (${filteredStations.length})`
-                        : `Rekap ${payload.ptSummaries.length} PT`;
+                        : item.id === "rekap"
+                          ? `Rekap ${payload.ptSummaries.length} PT`
+                          : `Anomali (${filteredAnomalyCount})`;
 
                   return (
                     <button
@@ -1401,6 +1467,27 @@ export function OverviewClient({
                         handleViewPtInWorkspace(pt, "peta")
                       }
                       onClearPt={() => updateFilterField("pt", "Semua")}
+                    />
+                  </div>
+                )}
+
+                {tab === "anomali" && (
+                  <div
+                    id="panel-anomali"
+                    role="tabpanel"
+                    aria-labelledby="tab-anomali"
+                  >
+                    <AnomalyOverviewPanel
+                      overview={payload}
+                      filteredStations={filteredStations}
+                      anomalyKind={anomalyKind}
+                      onAnomalyKindChange={updateAnomalyKind}
+                      selectedCompareImeis={compareImeis}
+                      onToggleCompare={toggleCompareImei}
+                      returnQuery={currentOverviewQuery}
+                      hasActiveFilters={activeFilterCount > 0}
+                      onResetFilters={resetFilters}
+                      isRefreshing={isRefreshing}
                     />
                   </div>
                 )}

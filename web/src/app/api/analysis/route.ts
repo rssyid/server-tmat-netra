@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { computeHydrologyMetrics } from "@/lib/analysis";
 import {
+  generateAnomaliesAnalysis,
   generateCompareAnalysis,
   generateOverviewAnalysis,
   generateStationAnalysis,
@@ -38,6 +39,19 @@ export async function POST(request: NextRequest) {
     if (mode === "overview") {
       const overview = await fetchOverviewData();
       const { analysis, cached } = await generateOverviewAnalysis(overview, {
+        forceRefresh,
+      });
+      const response: AnalysisResponse = {
+        ok: true,
+        analysis,
+        cached,
+      };
+      return NextResponse.json(response);
+    }
+
+    if (mode === "anomalies") {
+      const overview = await fetchOverviewData();
+      const { analysis, cached } = await generateAnomaliesAnalysis(overview, {
         forceRefresh,
       });
       const response: AnalysisResponse = {

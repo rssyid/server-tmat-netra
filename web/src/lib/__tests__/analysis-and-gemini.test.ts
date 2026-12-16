@@ -24,6 +24,7 @@ vi.mock("@google/genai", () => ({
 }));
 
 import {
+  buildDeterministicAnomaliesAnalysis,
   buildDeterministicOverviewAnalysis,
   buildOverviewPayload,
   buildStationSummary,
@@ -32,12 +33,14 @@ import {
   computeChangeLabel,
   computeDailyCounts7d,
   computeHydrologyMetrics,
+  flattenFleetAnomalies,
   infer24hChangeLabel,
   resolveGpsStatus,
 } from "../analysis";
 import { invalidateAllTmatCache, resetMemoryCacheForTests } from "../cache";
 import {
   extractJsonPayload,
+  generateAnomaliesAnalysis,
   generateOverviewAnalysis,
   generateStationAnalysis,
   sanitizePlainIndonesian,
@@ -272,6 +275,241 @@ describe("Hydrology metrics, rain response, GPS fallback, and anomaly detections
     );
     const mFlat = computeHydrologyMetrics(flat, "24h", gps);
     expect(mFlat.trendDirection).toBe("stabil");
+  });
+
+  it("detects rise_no_rain (>= +5 cm in 1..6h with <= 0.5 mm rain), deduplicates within 12h keeping peak, and ignores missing rain", () => {
+    const startMs = new Date("2026-12-10T00:00:00+07:00").getTime();
+    const gps = resolveGpsStatus([], BASE_META.coords);
+
+    // Case A: valid rise_no_rain rising across h=14..18 (+7 cm then +13 cm) -> deduplicated to peak +13 cm (critical)
+    const seriesA: HourlyPoint[] = [];
+    for (let h = 0; h < 20; h += 1) {
+      let valueCm = -30;
+      if (h === 15) valueCm = -24; // +6 cm (warning)
+      if (h === 16) valueCm = -20; // +10 cm (warning)
+      if (h === 17) valueCm = -17; // +13 cm (critical, peak)
+      if (h === 18) valueCm = -19;
+      seriesA.push(
+        makePoint(new Date(startMs + h * 3_600_000).toISOString(), {
+          valueCm,
+          rainMmHour: 0,
+        })
+      );
+    }
+    const mA = computeHydrologyMetrics(seriesA, "7d", gps);
+    const riseEventsA = mA.anomalies.filter((a) => a.kind === "rise_no_rain");
+    expect(riseEventsA).toHaveLength(1);
+    expect(riseEventsA[0].severity).toBe("critical");
+    expect(riseEventsA[0].startValueCm).toBe(-30);
+    expect(riseEventsA[0].valueCm).toBe(-17);
+    expect(riseEventsA[0].deltaCm).toBe(13);
+    expect(riseEventsA[0].rainMm).toBe(0);
+    expect(riseEventsA[0].title).not.toContain("\u2014");
+    expect(riseEventsA[0].detail).not.toContain("\u2014");
+
+    // Case B: missing rain (all null rainMmHour) must NOT trigger rise_no_rain
+    const seriesMissingRain = seriesA.map((pt) => ({
+      ...pt,
+      rainMmHour: null,
+    }));
+    const mMissing = computeHydrologyMetrics(seriesMissingRain, "7d", gps);
+    expect(mMissing.anomalies.some((a) => a.kind === "rise_no_rain")).toBe(false);
+
+    // Case C: rain > 0.5 mm before rise must NOT trigger rise_no_rain
+    const seriesRainy = seriesA.map((pt, idx) => ({
+      ...pt,
+      rainMmHour: idx === 10 ? 1.2 : 0,
+    }));
+    const mRainy = computeHydrologyMetrics(seriesRainy, "7d", gps);
+    expect(mRainy.anomalies.some((a) => a.kind === "rise_no_rain")).toBe(false);
+  });
+
+  it("detects drop_during_rain on rain clusters, ignores normal post-rain rise, and avoids redundant events", () => {
+    const startMs = new Date("2026-12-10T00:00:00+07:00").getTime();
+    const gps = resolveGpsStatus([], BASE_META.coords);
+
+    // Case A: cluster of 16 mm rain (critical by rainSum >= 15), TMAT drops -4.5 cm and stays below base + 1
+    const seriesDrop: HourlyPoint[] = [];
+    for (let h = 0; h < 12; h += 1) {
+      let valueCm = -20;
+      let rainMmHour = 0;
+      if (h === 3) {
+        rainMmHour = 8;
+        valueCm = -20;
+      } else if (h === 4) {
+        rainMmHour = 8;
+        valueCm = -23;
+      } else if (h === 5) {
+        valueCm = -24.5;
+      } else if (h >= 6) {
+        valueCm = -22;
+      }
+      seriesDrop.push(
+        makePoint(new Date(startMs + h * 3_600_000).toISOString(), {
+          valueCm,
+          rainMmHour,
+        })
+      );
+    }
+    const mDrop = computeHydrologyMetrics(seriesDrop, "7d", gps);
+    const dropEvents = mDrop.anomalies.filter(
+      (a) => a.kind === "drop_during_rain"
+    );
+    expect(dropEvents).toHaveLength(1);
+    expect(dropEvents[0].severity).toBe("critical");
+    expect(dropEvents[0].startValueCm).toBe(-20);
+    expect(dropEvents[0].valueCm).toBe(-24.5);
+    expect(dropEvents[0].deltaCm).toBe(-4.5);
+    expect(dropEvents[0].rainMm).toBe(16);
+    expect(dropEvents[0].timestampIso).toBe(seriesDrop[5].timestampIso);
+
+    // Case B: temporary -3.5 cm dip followed by +2.0 cm post-rain rise (maxAfter - base >= 1.0) -> NOT drop_during_rain
+    const seriesRecovery = seriesDrop.map((pt, idx) =>
+      idx === 7 ? { ...pt, valueCm: -18 } : pt
+    );
+    const mRecovery = computeHydrologyMetrics(seriesRecovery, "7d", gps);
+    expect(
+      mRecovery.anomalies.some((a) => a.kind === "drop_during_rain")
+    ).toBe(false);
+
+    // Case C: prolonged continuous rain spanning 8h (h=2..9) does not emit duplicate drop_during_rain
+    const seriesLongRain: HourlyPoint[] = [];
+    for (let h = 0; h < 16; h += 1) {
+      const rainMmHour = h >= 2 && h <= 9 ? 2 : 0;
+      const valueCm = h <= 2 ? -20 : h === 6 ? -26 : -24;
+      seriesLongRain.push(
+        makePoint(new Date(startMs + h * 3_600_000).toISOString(), {
+          valueCm,
+          rainMmHour,
+        })
+      );
+    }
+    const mLong = computeHydrologyMetrics(seriesLongRain, "7d", gps);
+    expect(
+      mLong.anomalies.filter((a) => a.kind === "drop_during_rain")
+    ).toHaveLength(1);
+  });
+
+  it("populates anomalies7d, overview anomaly totals, fleet flattening sort order, and deterministic anomalies analysis", () => {
+    const checkMs = new Date("2026-12-15T12:00:00+07:00").getTime();
+    const startMs = checkMs - 20 * 3_600_000;
+
+    // Station 1: has rise_no_rain (critical, +14 cm)
+    const series1 = Array.from({ length: 12 }, (_, h) =>
+      makePoint(new Date(startMs + h * 3_600_000).toISOString(), {
+        valueCm: h >= 5 ? -16 : -30,
+        rainMmHour: 0,
+      })
+    );
+    const st1 = buildStationSummary(BASE_META, series1, null, "7d", checkMs);
+    expect(st1.anomalies7d.some((a) => a.kind === "rise_no_rain")).toBe(true);
+
+    // Station 2: has drop_during_rain (warning, -4 cm with 8 mm rain)
+    const meta2: StationMeta = {
+      ...BASE_META,
+      imei: "865800052222222",
+      name: "PLDK - D29",
+      block: "D29",
+    };
+    const series2 = Array.from({ length: 12 }, (_, h) =>
+      makePoint(new Date(startMs + h * 3_600_000).toISOString(), {
+        valueCm: h >= 4 ? -24 : -20,
+        rainMmHour: h === 3 || h === 4 ? 4 : 0,
+      })
+    );
+    const st2 = buildStationSummary(meta2, series2, null, "7d", checkMs);
+    expect(st2.anomalies7d.some((a) => a.kind === "drop_during_rain")).toBe(true);
+
+    const overview = buildOverviewPayload([st1, st2], checkMs);
+    expect(overview.totals.totalAnomalies7d).toBe(
+      st1.anomalies7d.length + st2.anomalies7d.length
+    );
+    expect(overview.totals.affectedStations7d).toBe(2);
+    expect(overview.totals.riseNoRainCount7d).toBe(1);
+    expect(overview.totals.dropDuringRainCount7d).toBe(1);
+
+    const flat = flattenFleetAnomalies(overview.stations);
+    expect(flat.length).toBe(overview.totals.totalAnomalies7d);
+    expect(flat[0].anomaly.severity).toBe("critical");
+
+    const detAnomalies = buildDeterministicAnomaliesAnalysis(overview);
+    expectNoEmDash(detAnomalies);
+    expect(detAnomalies.ringkasanUtama).toContain(
+      String(overview.totals.totalAnomalies7d)
+    );
+    expect(detAnomalies.analisisHidrologi).toContain("naik tanpa hujan");
+    expect(detAnomalies.analisisHidrologi).toContain("turun saat hujan");
+    expect(detAnomalies.langkahLapangan.length).toBeGreaterThan(0);
+
+    // Ensure buildDeterministicAnomaliesAnalysis reports true max rise & min drop even when smaller events are newer
+    const meta3: StationMeta = {
+      ...BASE_META,
+      imei: "865800053333333",
+      name: "PLDK - D30",
+      block: "D30",
+    };
+    const meta4: StationMeta = {
+      ...BASE_META,
+      imei: "865800054444444",
+      name: "PLDK - D31",
+      block: "D31",
+    };
+    const olderBigRise = buildStationSummary(
+      meta3,
+      Array.from({ length: 10 }, (_, h) =>
+        makePoint(new Date(checkMs - (48 - h) * 3_600_000).toISOString(), {
+          valueCm: h >= 4 ? -15 : -50, // +35 cm rise
+          rainMmHour: 0,
+        })
+      ),
+      null,
+      "7d",
+      checkMs
+    );
+    const newerSmallRise = buildStationSummary(
+      BASE_META,
+      Array.from({ length: 10 }, (_, h) =>
+        makePoint(new Date(checkMs - (12 - h) * 3_600_000).toISOString(), {
+          valueCm: h >= 4 ? -18 : -32, // +14 cm rise (newer critical)
+          rainMmHour: 0,
+        })
+      ),
+      null,
+      "7d",
+      checkMs
+    );
+    const olderDeepDrop = buildStationSummary(
+      meta4,
+      Array.from({ length: 10 }, (_, h) =>
+        makePoint(new Date(checkMs - (48 - h) * 3_600_000).toISOString(), {
+          valueCm: h >= 4 ? -32 : -20, // -12 cm drop (older critical)
+          rainMmHour: h === 3 || h === 4 ? 8 : 0,
+        })
+      ),
+      null,
+      "7d",
+      checkMs
+    );
+    const newerShallowDrop = buildStationSummary(
+      meta2,
+      Array.from({ length: 10 }, (_, h) =>
+        makePoint(new Date(checkMs - (12 - h) * 3_600_000).toISOString(), {
+          valueCm: h >= 4 ? -28 : -20, // -8 cm drop (newer critical)
+          rainMmHour: h === 3 || h === 4 ? 8 : 0,
+        })
+      ),
+      null,
+      "7d",
+      checkMs
+    );
+
+    const overviewPeak = buildOverviewPayload(
+      [olderBigRise, newerSmallRise, olderDeepDrop, newerShallowDrop],
+      checkMs
+    );
+    const detPeak = buildDeterministicAnomaliesAnalysis(overviewPeak);
+    expect(detPeak.analisisHidrologi).toContain("D30 sebesar +35,0 cm");
+    expect(detPeak.analisisHidrologi).toContain("D31 sebesar -12,0 cm");
   });
 });
 
@@ -842,6 +1080,27 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
       expect(thirdCached.analysis.source).toBe("gemini");
       expect(thirdCached.cached).toBe(true);
       expect(generateContentMock).toHaveBeenCalledTimes(7);
+
+      // 5. generateAnomaliesAnalysis uses separate 6h cache and sanitizes Gemini output
+      generateContentMock.mockReset();
+      generateContentMock.mockResolvedValueOnce({
+        text: JSON.stringify({
+          ringkasanUtama: "Dua stasiun memiliki anomali utama — perlu cek.",
+          analisisHidrologi: "Tidak ditemukan lonjakan tanpa hujan.",
+          catatanPerangkat: "Semua perangkat aktif.",
+          langkahLapangan: ["Periksa dua titik sensor prioritas."],
+        }),
+      });
+      const anomFirst = await generateAnomaliesAnalysis(overview);
+      expect(anomFirst.analysis.source).toBe("gemini");
+      expect(anomFirst.cached).toBe(false);
+      expectNoEmDash(anomFirst.analysis);
+      expect(anomFirst.analysis.ringkasanUtama).toContain("2 stasiun");
+      expect(anomFirst.analysis.langkahLapangan[0]).toContain("2 titik");
+
+      const anomSecond = await generateAnomaliesAnalysis(overview);
+      expect(anomSecond.cached).toBe(true);
+      expect(generateContentMock).toHaveBeenCalledTimes(1);
     } finally {
       if (prevKey !== undefined) {
         process.env.GEMINI_API_KEY = prevKey;

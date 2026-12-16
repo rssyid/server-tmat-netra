@@ -1,6 +1,8 @@
 import { formatDecimalId, formatPercentId } from "./format-id";
 import type {
+  AnomalyItem,
   ComparePayload,
+  FleetAnomalyRow,
   HourlyPoint,
   StationSummary,
   TmatZone,
@@ -240,4 +242,65 @@ export function buildCompareCsv(payload: ComparePayload): string {
     UTF8_BOM +
     [toCsvLine(headers), ...rows, toCsvLine(summaryCells)].join("\r\n")
   );
+}
+
+const CSV_ANOMALY_KIND_LABELS: Record<AnomalyItem["kind"], string> = {
+  rise_no_rain: "Naik tanpa hujan",
+  drop_during_rain: "Turun saat hujan",
+  rain_no_response: "Hujan tanpa respons",
+  flatline: "Datar (flatline)",
+  spike: "Lonjakan",
+  drop: "Penurunan tajam",
+  gap: "Jeda kirim",
+  threshold: "Batas kering",
+  gps_unlocked: "GPS belum lock",
+};
+
+const CSV_ANOMALY_SEVERITY_LABELS: Record<AnomalyItem["severity"], string> = {
+  critical: "Kritis",
+  warning: "Peringatan",
+  info: "Informasi",
+};
+
+/**
+ * Builds a UTF-8 BOM CSV export of fleet anomaly events.
+ */
+export function buildAnomaliesCsv(rows: FleetAnomalyRow[]): string {
+  const headers = [
+    "Waktu (WIB)",
+    "Timestamp",
+    "Kode Stasiun",
+    "Nama Alat",
+    "PT / Perusahaan",
+    "Kategori",
+    "Level",
+    "TMAT Awal (cm)",
+    "TMAT Kejadian (cm)",
+    "Perubahan (cm)",
+    "Hujan (mm)",
+    "Judul",
+    "Detail",
+    "Link Detail",
+  ];
+
+  const csvRows = rows.map(({ station, anomaly }) =>
+    toCsvLine([
+      anomaly.labelWib,
+      anomaly.timestampIso,
+      station.meta.imei,
+      station.meta.name,
+      station.meta.companyFull || station.meta.pt,
+      CSV_ANOMALY_KIND_LABELS[anomaly.kind] ?? anomaly.kind,
+      CSV_ANOMALY_SEVERITY_LABELS[anomaly.severity] ?? anomaly.severity,
+      formatNumberCsv(anomaly.startValueCm, 1),
+      formatNumberCsv(anomaly.valueCm, 1),
+      formatNumberCsv(anomaly.deltaCm, 1),
+      formatNumberCsv(anomaly.rainMm, 1),
+      anomaly.title,
+      anomaly.detail,
+      station.meta.singleViewUrl,
+    ])
+  );
+
+  return UTF8_BOM + [toCsvLine(headers), ...csvRows].join("\r\n");
 }

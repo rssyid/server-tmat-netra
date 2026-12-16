@@ -2,9 +2,11 @@ import "server-only";
 
 import { GoogleGenAI, ThinkingLevel, Type, type ThinkingConfig } from "@google/genai";
 import {
+  buildDeterministicAnomaliesAnalysis,
   buildDeterministicCompareAnalysis,
   buildDeterministicOverviewAnalysis,
   buildDeterministicStationAnalysis,
+  flattenFleetAnomalies,
 } from "./analysis";
 import { getOrSetCache } from "./cache";
 import {
@@ -35,6 +37,7 @@ const TOTAL_GEMINI_BUDGET_MS = 34_000;
 const OVERLOAD_RETRY_DELAY_MS = 600;
 const MAX_OUTPUT_TOKENS = 4096;
 const ANALYSIS_CACHE_TTL_SEC = 900; // 15 minutes
+const ANOMALIES_ANALYSIS_CACHE_TTL_SEC = 6 * 3600; // 6 hours
 
 const FALLBACK_REASON_MISSING_KEY = "API key Gemini belum diatur di server";
 const FALLBACK_REASON_TIMEOUT = "Waktu tunggu respons AI habis";
@@ -871,6 +874,10 @@ export async function generateOverviewAnalysis(
         gpsTerkunci: payload.totals.gpsLockedCount,
         gpsReferensi: payload.totals.gpsUnlockedCount,
         stasiunFlatline: payload.stations.filter((s) => s.hasFlatline7d).length,
+        totalAnomali7Hari: payload.totals.totalAnomalies7d,
+        stasiunTerdampakAnomali: payload.totals.affectedStations7d,
+        tmatNaikTanpaHujan: payload.totals.riseNoRainCount7d,
+        tmatTurunSaatHujan: payload.totals.dropDuringRainCount7d,
         alatBermasalah: problemStations,
         alatTerkering: driestStations,
       };
@@ -1017,6 +1024,134 @@ export async function generateCompareAnalysis(
               : null,
           jumlahAnomali: e.metrics.anomalyCount,
         })),
+      };
+
+      return callGeminiWithTimeout(facts, fallback);
+    },
+    {
+      ...options,
+      shouldCache: (result) => result.source === "gemini",
+    }
+  );
+
+  return { analysis: value, cached };
+}
+
+export async function generateAnomaliesAnalysis(
+  payload: OverviewPayload,
+  options?: { forceRefresh?: boolean }
+): Promise<{ analysis: PlainAnalysisResult; cached: boolean }> {
+  const cacheKey = `anomalies:overview:${payload.generatedAtIso}`;
+  const fallback = buildDeterministicAnomaliesAnalysis(payload);
+
+  if (!(process.env.GEMINI_API_KEY || "").trim()) {
+    return {
+      analysis: sanitizeDeterministicResult(fallback, FALLBACK_REASON_MISSING_KEY),
+      cached: false,
+    };
+  }
+
+  const { value, cached } = await getOrSetCache<PlainAnalysisResult>(
+    cacheKey,
+    ANOMALIES_ANALYSIS_CACHE_TTL_SEC,
+    ["tmat-all"],
+    async () => {
+      const allRows = flattenFleetAnomalies(payload.stations);
+      const countByKind: Record<string, number> = {};
+      for (const row of allRows) {
+        countByKind[row.anomaly.kind] =
+          (countByKind[row.anomaly.kind] ?? 0) + 1;
+      }
+
+      const riseSamples = allRows
+        .filter((r) => r.anomaly.kind === "rise_no_rain")
+        .sort((a, b) => (b.anomaly.deltaCm ?? 0) - (a.anomaly.deltaCm ?? 0))
+        .slice(0, 5)
+        .map((r) => ({
+          pt: r.station.meta.pt,
+          estate: r.station.meta.estate,
+          blok: r.station.meta.block,
+          waktuWib: formatDatetimeId(r.anomaly.timestampIso),
+          level: r.anomaly.severity,
+          tmatAwalCm:
+            r.anomaly.startValueCm !== null &&
+            r.anomaly.startValueCm !== undefined
+              ? formatDecimalId(r.anomaly.startValueCm)
+              : null,
+          tmatKejadianCm:
+            r.anomaly.valueCm !== null && r.anomaly.valueCm !== undefined
+              ? formatDecimalId(r.anomaly.valueCm)
+              : null,
+          perubahanCm:
+            r.anomaly.deltaCm !== null && r.anomaly.deltaCm !== undefined
+              ? formatDecimalId(r.anomaly.deltaCm)
+              : null,
+          hujanMm:
+            r.anomaly.rainMm !== null && r.anomaly.rainMm !== undefined
+              ? formatDecimalId(r.anomaly.rainMm)
+              : null,
+        }));
+
+      const dropSamples = allRows
+        .filter((r) => r.anomaly.kind === "drop_during_rain")
+        .sort((a, b) => (a.anomaly.deltaCm ?? 0) - (b.anomaly.deltaCm ?? 0))
+        .slice(0, 5)
+        .map((r) => ({
+          pt: r.station.meta.pt,
+          estate: r.station.meta.estate,
+          blok: r.station.meta.block,
+          waktuWib: formatDatetimeId(r.anomaly.timestampIso),
+          level: r.anomaly.severity,
+          tmatAwalCm:
+            r.anomaly.startValueCm !== null &&
+            r.anomaly.startValueCm !== undefined
+              ? formatDecimalId(r.anomaly.startValueCm)
+              : null,
+          tmatKejadianCm:
+            r.anomaly.valueCm !== null && r.anomaly.valueCm !== undefined
+              ? formatDecimalId(r.anomaly.valueCm)
+              : null,
+          perubahanCm:
+            r.anomaly.deltaCm !== null && r.anomaly.deltaCm !== undefined
+              ? formatDecimalId(r.anomaly.deltaCm)
+              : null,
+          hujanMm:
+            r.anomaly.rainMm !== null && r.anomaly.rainMm !== undefined
+              ? formatDecimalId(r.anomaly.rainMm)
+              : null,
+        }));
+
+      const otherPrioritySamples = allRows
+        .filter(
+          (r) =>
+            r.anomaly.kind !== "rise_no_rain" &&
+            r.anomaly.kind !== "drop_during_rain" &&
+            r.anomaly.severity !== "info"
+        )
+        .slice(0, 8)
+        .map((r) => ({
+          pt: r.station.meta.pt,
+          blok: r.station.meta.block,
+          kategori: r.anomaly.kind,
+          level: r.anomaly.severity,
+          waktuWib: formatDatetimeId(r.anomaly.timestampIso),
+          judul: r.anomaly.title,
+        }));
+
+      const facts = {
+        mode: "anomalies",
+        fokusAnalisis:
+          "Soroti pola anomali 7 hari di seluruh armada, terutama kejadian TMAT naik tanpa hujan (rise_no_rain) dan TMAT turun saat hujan (drop_during_rain), kategori dominan lain, serta langkah tindak lanjut operasional konkret.",
+        waktuLaporanWib: payload.generatedAtWibLabel,
+        totalStasiun: payload.totals.total,
+        totalAnomali7Hari: payload.totals.totalAnomalies7d,
+        stasiunTerdampak: payload.totals.affectedStations7d,
+        tmatNaikTanpaHujan: payload.totals.riseNoRainCount7d,
+        tmatTurunSaatHujan: payload.totals.dropDuringRainCount7d,
+        jumlahPerKategori: countByKind,
+        contohNaikTanpaHujan: riseSamples,
+        contohTurunSaatHujan: dropSamples,
+        anomaliLainPrioritas: otherPrioritySamples,
       };
 
       return callGeminiWithTimeout(facts, fallback);

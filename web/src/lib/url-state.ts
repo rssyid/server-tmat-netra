@@ -1,6 +1,8 @@
-import type { StationSummary, TimeRange } from "./types";
+import type { AnomalyFilterKind, StationSummary, TimeRange } from "./types";
 
-export type OverviewTab = "daftar" | "peta" | "rekap";
+export type { AnomalyFilterKind };
+
+export type OverviewTab = "daftar" | "peta" | "rekap" | "anomali";
 export type DetailTab = "grafik" | "analisis" | "riwayat";
 export type SortOption =
   | "prioritas"
@@ -32,9 +34,27 @@ export interface OverviewUrlState {
   tab: OverviewTab;
   filters: DirectoryFilters;
   compareImeis: string[];
+  anomalyKind: AnomalyFilterKind;
 }
 
-const VALID_OVERVIEW_TABS = new Set<OverviewTab>(["daftar", "peta", "rekap"]);
+const VALID_OVERVIEW_TABS = new Set<OverviewTab>([
+  "daftar",
+  "peta",
+  "rekap",
+  "anomali",
+]);
+const VALID_ANOMALY_FILTERS = new Set<AnomalyFilterKind>([
+  "all",
+  "rise_no_rain",
+  "drop_during_rain",
+  "rain_no_response",
+  "flatline",
+  "spike",
+  "drop",
+  "gap",
+  "threshold",
+  "gps_unlocked",
+]);
 const VALID_DETAIL_TABS = new Set<DetailTab>(["grafik", "analisis", "riwayat"]);
 const VALID_SORTS = new Set<SortOption>([
   "prioritas",
@@ -70,6 +90,15 @@ export function parseOverviewTab(raw: string | null): OverviewTab {
     return raw as OverviewTab;
   }
   return "daftar";
+}
+
+export function parseAnomalyFilterKind(
+  raw: string | null
+): AnomalyFilterKind {
+  if (raw && VALID_ANOMALY_FILTERS.has(raw as AnomalyFilterKind)) {
+    return raw as AnomalyFilterKind;
+  }
+  return "all";
 }
 
 export function parseDetailTab(raw: string | null): DetailTab {
@@ -110,6 +139,7 @@ export function parseOverviewSearchParams(
       sort,
     },
     compareImeis: parseImeiList(params.get("compare")),
+    anomalyKind: parseAnomalyFilterKind(params.get("anomali")),
   };
 }
 
@@ -147,6 +177,9 @@ export function serializeOverviewSearchParams(
   }
   if (state.compareImeis.length > 0) {
     params.set("compare", state.compareImeis.slice(0, 4).join(","));
+  }
+  if (state.anomalyKind && state.anomalyKind !== "all") {
+    params.set("anomali", state.anomalyKind);
   }
 
   return params.toString();
