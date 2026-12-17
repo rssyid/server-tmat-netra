@@ -512,6 +512,8 @@ def _run_report_impl(
     if send_telegram and not skip_telegram:
         bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         chat_ids = _parse_csv_list(os.getenv("TELEGRAM_CHAT_ID", ""))
+        if progress.enabled and progress.chat_id and progress.chat_id not in chat_ids:
+            chat_ids.append(progress.chat_id)
         if not bot_token or not chat_ids:
             logger.warning(
                 "TELEGRAM_BOT_TOKEN atau TELEGRAM_CHAT_ID belum diisi; pengiriman Telegram dilewati."

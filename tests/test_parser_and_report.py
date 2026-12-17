@@ -1406,6 +1406,64 @@ class TestStateDiffAndRedesignedReports(unittest.TestCase):
             self.assertEqual(ws4.cell(row=2, column=7).value, 6)
             self.assertEqual(ws4.cell(row=2, column=9).value, 162)
 
+    def test_telegram_refresh_includes_requester_chat_id(self) -> None:
+        check_dt = datetime(2026, 12, 15, 9, 0, tzinfo=WIB)
+        sent_msg_chats: list[list[str]] = []
+        sent_doc_chats: list[list[str]] = []
+
+        def fake_send_messages(**kwargs):
+            sent_msg_chats.append(list(kwargs["chat_ids"]))
+            return len(kwargs["chat_ids"])
+
+        def fake_send_doc(**kwargs):
+            sent_doc_chats.append(list(kwargs["chat_ids"]))
+            return len(kwargs["chat_ids"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            client_obj = NetraClient("https://datalab.netra360.id", "19", "tmat-kpn-multi", "u", "p")
+            with (
+                patch.object(tmat_report, "PROJECT_ROOT", root),
+                patch("tmat_report.NetraClient", return_value=client_obj),
+                patch.object(
+                    client_obj,
+                    "fetch_all_stations",
+                    return_value=(check_dt, self._sample_readings(check_dt)),
+                ),
+                patch.dict(
+                    "os.environ",
+                    {"TELEGRAM_BOT_TOKEN": "tok-prog", "TELEGRAM_CHAT_ID": "99999"},
+                    clear=False,
+                ),
+                patch("tmat_report.edit_telegram_message", return_value=True),
+                patch("tmat_report.send_telegram_chat_action", return_value=True),
+                patch("tmat_report.send_telegram_messages", side_effect=fake_send_messages),
+                patch("tmat_report.send_telegram_document", side_effect=fake_send_doc),
+            ):
+                # Requester from different chat_id should receive report + Excel alongside TELEGRAM_CHAT_ID
+                tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    skip_email=True,
+                    send_telegram=True,
+                    send_telegram_excel=True,
+                    progress_target="77777:55",
+                )
+                # Same chat_id as TELEGRAM_CHAT_ID should not be duplicated
+                tmat_report.run_report(
+                    no_save_state=True,
+                    force_smtp=True,
+                    skip_email=True,
+                    send_telegram=True,
+                    send_telegram_excel=True,
+                    progress_target="99999:56",
+                )
+
+        self.assertEqual(sent_msg_chats[0], ["99999", "77777"])
+        self.assertEqual(sent_doc_chats[0], ["99999", "77777"])
+        self.assertEqual(sent_msg_chats[1], ["99999"])
+        self.assertEqual(sent_doc_chats[1], ["99999"])
+
 
 if __name__ == "__main__":
     unittest.main()

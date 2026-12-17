@@ -50,14 +50,14 @@ Jika Anda sudah pernah memasang `trigger_tmat.gs` sebelumnya, cukup perbarui kod
 4. Ketik username bot (harus berakhiran `bot` dan unik), misalnya `tmat_kpn_monitor_bot`.
 5. `@BotFather` akan mengirim pesan berisi **token akses HTTP API**. Simpan token tersebut dengan aman dan jangan bagikan ke orang lain atau kirim ke chat umum.
 
-### Langkah 2: Dapatkan Chat ID Telegram Anda
+### Langkah 2: Dapatkan Chat ID Telegram Penerima Laporan Otomatis
 
-Anda butuh angka Chat ID agar laporan hanya terkirim ke akun Telegram Anda dan bot hanya menerima perintah dari Anda.
+Semua user Telegram dapat langsung memakai bot untuk `/menu`, `/cek`, dan `/data7`. Namun Anda tetap butuh Chat ID penerima laporan pagi otomatis (jadwal harian GitHub Actions):
 
 1. Cari bot baru yang baru saja Anda buat di Telegram (lewat link `t.me/<username_bot>` dari pesan `@BotFather`), lalu ketuk **Start**.
 2. Buka tab baru di browser dan kunjungi `https://api.telegram.org/bot<TOKEN_BOT_ANDA>/getUpdates` (ganti `<TOKEN_BOT_ANDA>` dengan token dari Langkah 1).
 3. Cari bagian `"chat":{"id":123456789,...}`. Angka di setelah `"id":` itulah `TELEGRAM_CHAT_ID` Anda. Jika hasilnya masih kosong `{"ok":true,"result":[]}`, kirim sembarang pesan teks misalnya `halo` ke bot Anda lalu muat ulang halaman browser.
-4. Sebagai alternatif yang lebih mudah tanpa melihat JSON, Anda bisa melewati langkah ini sebentar dan memakai perintah `/start` ke bot setelah Langkah 5 selesai. Selama `TELEGRAM_CHAT_ID` di Apps Script masih kosong, bot akan langsung membalas angka Chat ID Anda.
+4. Sebagai alternatif yang lebih mudah tanpa melihat JSON, Anda bisa melewati langkah ini sebentar dan memakai perintah `/id` atau `/bantuan` ke bot setelah Langkah 5 selesai; bot akan langsung menampilkan angka Chat ID Anda.
 
 ### Langkah 3: Tambahkan Secret Telegram di GitHub
 
@@ -72,9 +72,10 @@ Anda butuh angka Chat ID agar laporan hanya terkirim ke akun Telegram Anda dan b
 1. Buka proyek **Pemicu Laporan TMAT** di [Google Apps Script](https://script.google.com/).
 2. Ganti seluruh isi `Code.gs` dengan isi terbaru file `apps-script/trigger_tmat.gs`, lalu simpan (`Ctrl+S`).
 3. Buka **Project Settings** > **Script Properties** > **Edit script properties**.
-4. Tambahkan dua properti berikut:
+4. Tambahkan properti berikut:
    - `TELEGRAM_BOT_TOKEN`: token bot dari Langkah 1
-   - `TELEGRAM_CHAT_ID`: angka Chat ID dari Langkah 2 (jika lebih dari satu penerima, pisahkan dengan tanda koma)
+   - `REFRESH_PIN`: kode PIN rahasia **6 digit angka** (misalnya `482910`) untuk mengunci perintah dan menu `/segarkan` serta `/kirim_semua` agar tidak bisa dijalankan sembarang user
+   - `TELEGRAM_CHAT_ID`: (opsional di Apps Script) angka Chat ID dari Langkah 2 (jika lebih dari satu penerima, pisahkan dengan tanda koma)
 5. Pilih **Save script properties**.
 
 ### Langkah 5: Deploy Sebagai Web App

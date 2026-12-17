@@ -660,6 +660,10 @@ function _readLatestAvailabilityMap() {
   }
 }
 
+const REFRESH_PIN_CACHE_TTL_SEC = 180;
+const REFRESH_PIN_MAX_ATTEMPTS = 5;
+const REFRESH_PIN_LOCKOUT_SEC = 600;
+
 function _getTelegramToken() {
   const token = (_getScriptProps().getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
   if (!token) {
@@ -668,24 +672,113 @@ function _getTelegramToken() {
   return token;
 }
 
-function _getAllowedChatIds() {
-  const raw = (_getScriptProps().getProperty('TELEGRAM_CHAT_ID') || '').trim();
-  if (!raw) {
-    return [];
+function _getConfiguredRefreshPin() {
+  const pin = (_getScriptProps().getProperty('REFRESH_PIN') || '').trim();
+  if (!/^\d{6}$/.test(pin)) {
+    return '';
   }
-  return raw
-    .split(',')
-    .map(function (item) {
-      return item.trim();
-    })
-    .filter(function (item) {
-      return item.length > 0;
-    });
+  return pin;
 }
 
-function _isAuthorizedChat(chatId) {
-  const allowed = _getAllowedChatIds();
-  return allowed.indexOf(String(chatId)) !== -1;
+function _constantTimeEquals(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (strA.length !== strB.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function _pinPendingKey(chatId) {
+  return 'pin_pending_' + String(chatId);
+}
+
+function _pinFailKey(chatId) {
+  return 'pin_fail_' + String(chatId);
+}
+
+function _pinLockKey(chatId) {
+  return 'pin_lock_' + String(chatId);
+}
+
+function _isPinLockedOut(chatId) {
+  return Boolean(CacheService.getScriptCache().get(_pinLockKey(chatId)));
+}
+
+function _setPendingPinAction(chatId, action) {
+  CacheService.getScriptCache().put(
+    _pinPendingKey(chatId),
+    JSON.stringify(action),
+    REFRESH_PIN_CACHE_TTL_SEC
+  );
+}
+
+function _getPendingPinAction(chatId) {
+  const raw = CacheService.getScriptCache().get(_pinPendingKey(chatId));
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    return null;
+  }
+}
+
+function _clearPendingPinAction(chatId) {
+  CacheService.getScriptCache().remove(_pinPendingKey(chatId));
+}
+
+function _verifyRefreshPin(chatId, candidatePin) {
+  const expectedPin = _getConfiguredRefreshPin();
+  if (!expectedPin) {
+    return { ok: false, reason: 'not_configured' };
+  }
+
+  const cache = CacheService.getScriptCache();
+  const lockKey = _pinLockKey(chatId);
+  if (cache.get(lockKey)) {
+    return { ok: false, reason: 'locked', remainingAttempts: 0 };
+  }
+
+  const failKey = _pinFailKey(chatId);
+  if (_constantTimeEquals(String(candidatePin || '').trim(), expectedPin)) {
+    cache.remove(failKey);
+    return { ok: true, reason: 'ok' };
+  }
+
+  const prevFails = parseInt(cache.get(failKey) || '0', 10) || 0;
+  const nextFails = prevFails + 1;
+  if (nextFails >= REFRESH_PIN_MAX_ATTEMPTS) {
+    cache.put(lockKey, '1', REFRESH_PIN_LOCKOUT_SEC);
+    cache.remove(failKey);
+    return { ok: false, reason: 'locked', lockedNow: true, remainingAttempts: 0 };
+  }
+
+  cache.put(failKey, String(nextFails), REFRESH_PIN_LOCKOUT_SEC);
+  return {
+    ok: false,
+    reason: 'invalid',
+    remainingAttempts: REFRESH_PIN_MAX_ATTEMPTS - nextFails,
+  };
+}
+
+function _buildPinErrorText(verifyResult) {
+  if (verifyResult.reason === 'not_configured') {
+    return (
+      'Fitur Segarkan data belum aktif karena properti skrip REFRESH_PIN (6 digit) belum diisi atau belum valid di Project Settings.'
+    );
+  }
+  if (verifyResult.reason === 'locked') {
+    return (
+      'Terlalu banyak percobaan PIN yang salah. Akses segarkan untuk akun Anda dikunci sementara selama 10 menit.'
+    );
+  }
+  return 'Kode PIN salah. Sisa percobaan: ' + verifyResult.remainingAttempts + ' kali.';
 }
 
 function _callTelegramApi(method, payload) {
@@ -811,6 +904,22 @@ function _chunkButtons(items, columns, prefix) {
   return rows;
 }
 
+function _buildPinCancelMarkup() {
+  return {
+    inline_keyboard: [[{ text: 'Batal', callback_data: 'pin:cancel' }]],
+  };
+}
+
+function _buildPinPromptText(label) {
+  return (
+    'Verifikasi PIN diperlukan\n' +
+    'Tindakan: ' +
+    label +
+    '\n\n' +
+    'Kirim kode PIN 6 digit Anda dalam 3 menit untuk melanjutkan, atau ketuk Batal.'
+  );
+}
+
 function _buildBackToMenuMarkup() {
   return {
     inline_keyboard: [[{ text: '< Menu utama', callback_data: 'menu:home' }]],
@@ -933,7 +1042,7 @@ function _buildSummaryMenu() {
 
 function _buildRefreshMenu() {
   return {
-    text: 'Segarkan data langsung dari Netra360\nPilih tindakan yang ingin dijalankan (~25 detik):',
+    text: 'Segarkan data langsung dari Netra360\nPilih tindakan yang ingin dijalankan (~25 detik, memerlukan PIN 6 digit):',
     reply_markup: {
       inline_keyboard: [
         [{ text: 'Segarkan database dan Telegram', callback_data: 'run:all' }],
@@ -956,10 +1065,11 @@ function _buildHelpMenu(chatId) {
     '/data7 : ringkasan ketersediaan 7 hari semua PT',
     '/data7 THIP : ketersediaan data 7 hari PT THIP',
     '',
-    'Perintah tarik data baru dari Netra360 (~25 detik):',
+    'Perintah tarik data baru dari Netra360 (~25 detik, perlu PIN 6 digit):',
     '/segarkan : perbarui database dan kirim laporan Telegram',
     '/segarkan THIP : tarik data terbaru khusus PT THIP',
     '/kirim_semua : perbarui database serta kirim ke Email dan Telegram',
+    '/batal : batalkan input PIN yang sedang berlangsung',
     '/bantuan : lihat panduan ini dan Chat ID Anda',
     '',
     'Chat ID Anda: ' + chatId,
@@ -1114,6 +1224,85 @@ function _dispatchOnDemand(chatId, options) {
   }
 }
 
+function _executePendingRefreshAction(chatId, action, existingMessageId) {
+  const progressText = _buildProgressStep1Text(action.progressLabel || 'Menjalankan server GitHub Actions...');
+  let progressMsgId = existingMessageId || '';
+  if (progressMsgId) {
+    _editTelegramMessage(chatId, progressMsgId, progressText);
+  } else {
+    const sent = _sendTelegramMessage(chatId, progressText);
+    progressMsgId = (sent && sent.result && sent.result.message_id) || '';
+  }
+  _sendTelegramChatAction(chatId, 'typing');
+  _dispatchOnDemand(chatId, {
+    filterPt: action.filterPt || '',
+    skipEmail: Boolean(action.skipEmail),
+    skipTelegram: Boolean(action.skipTelegram),
+    sendExcel: action.sendExcel !== false,
+    progressMessageId: progressMsgId,
+  });
+}
+
+function _requestPinOrReject(chatId, action, callbackContext) {
+  if (!_getConfiguredRefreshPin()) {
+    const errText = _buildPinErrorText({ reason: 'not_configured' });
+    if (callbackContext) {
+      _answerCallbackQuery(callbackContext.callbackId, 'PIN segarkan belum dikonfigurasi.');
+      _editTelegramMessage(chatId, callbackContext.messageId, errText, _buildBackToMenuMarkup());
+    } else {
+      _sendTelegramMessage(chatId, errText, _buildBackToMenuMarkup());
+    }
+    return;
+  }
+
+  if (_isPinLockedOut(chatId)) {
+    const lockText = _buildPinErrorText({ reason: 'locked' });
+    if (callbackContext) {
+      _answerCallbackQuery(callbackContext.callbackId, 'Akses PIN terkunci sementara.');
+      _editTelegramMessage(chatId, callbackContext.messageId, lockText, _buildBackToMenuMarkup());
+    } else {
+      _sendTelegramMessage(chatId, lockText, _buildBackToMenuMarkup());
+    }
+    return;
+  }
+
+  _setPendingPinAction(chatId, action);
+  const promptText = _buildPinPromptText(action.label);
+  if (callbackContext) {
+    _answerCallbackQuery(callbackContext.callbackId, 'Masukkan kode PIN 6 digit');
+    _editTelegramMessage(chatId, callbackContext.messageId, promptText, _buildPinCancelMarkup());
+  } else {
+    _sendTelegramMessage(chatId, promptText, _buildPinCancelMarkup());
+  }
+}
+
+function _parseRefreshCommandArgs(tokens) {
+  let pinCandidate = '';
+  const ptTokens = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = String(tokens[i] || '').trim();
+    if (!tok) {
+      continue;
+    }
+    if (/^\d{6}$/.test(tok) && !pinCandidate) {
+      pinCandidate = tok;
+      continue;
+    }
+    if (/^\d+$/.test(tok)) {
+      return { invalidPinFormat: true, pinCandidate: '', cleanPt: '' };
+    }
+    ptTokens.push(tok);
+  }
+  const rawPt = ptTokens.join(' ').trim();
+  const cleanPt = rawPt ? rawPt.replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+  return {
+    invalidPinFormat: false,
+    invalidPtFormat: Boolean(rawPt && !cleanPt),
+    pinCandidate: pinCandidate,
+    cleanPt: cleanPt,
+  };
+}
+
 function _handleCallbackQuery(callbackQuery) {
   const callbackId = callbackQuery.id;
   const msg = callbackQuery.message || {};
@@ -1126,9 +1315,16 @@ function _handleCallbackQuery(callbackQuery) {
     return;
   }
 
-  if (!_isAuthorizedChat(chatId)) {
-    _answerCallbackQuery(callbackId, 'Akun Anda belum terdaftar untuk memakai bot ini.');
+  if (data === 'pin:cancel') {
+    _clearPendingPinAction(chatId);
+    _answerCallbackQuery(callbackId, 'Dibatalkan.');
+    const view = _buildHomeMenu();
+    _editTelegramMessage(chatId, messageId, view.text, view.reply_markup);
     return;
+  }
+
+  if (data.indexOf('run:') !== 0) {
+    _clearPendingPinAction(chatId);
   }
 
   if (data === 'menu:home') {
@@ -1251,56 +1447,50 @@ function _handleCallbackQuery(callbackQuery) {
   }
 
   if (data === 'run:all') {
-    _answerCallbackQuery(callbackId, 'Memulai pembaruan data...');
-    _editTelegramMessage(
+    _requestPinOrReject(
       chatId,
-      messageId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions...')
+      {
+        filterPt: '',
+        skipEmail: true,
+        skipTelegram: false,
+        sendExcel: true,
+        label: 'Segarkan database dan Telegram',
+        progressLabel: 'Menjalankan server GitHub Actions...',
+      },
+      { callbackId: callbackId, messageId: messageId }
     );
-    _sendTelegramChatAction(chatId, 'typing');
-    _dispatchOnDemand(chatId, {
-      filterPt: '',
-      skipEmail: true,
-      skipTelegram: false,
-      sendExcel: true,
-      progressMessageId: messageId,
-    });
     return;
   }
 
   if (data === 'run:sync_only') {
-    _answerCallbackQuery(callbackId, 'Menyegarkan database...');
-    _editTelegramMessage(
+    _requestPinOrReject(
       chatId,
-      messageId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk menyegarkan database...')
+      {
+        filterPt: '',
+        skipEmail: true,
+        skipTelegram: true,
+        sendExcel: false,
+        label: 'Segarkan database saja (tanpa kirim pesan)',
+        progressLabel: 'Menjalankan server GitHub Actions untuk menyegarkan database...',
+      },
+      { callbackId: callbackId, messageId: messageId }
     );
-    _sendTelegramChatAction(chatId, 'typing');
-    _dispatchOnDemand(chatId, {
-      filterPt: '',
-      skipEmail: true,
-      skipTelegram: true,
-      sendExcel: false,
-      progressMessageId: messageId,
-    });
     return;
   }
 
   if (data === 'run:all_email') {
-    _answerCallbackQuery(callbackId, 'Memulai kirim ke Email dan Telegram...');
-    _editTelegramMessage(
+    _requestPinOrReject(
       chatId,
-      messageId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk Email dan Telegram...')
+      {
+        filterPt: '',
+        skipEmail: false,
+        skipTelegram: false,
+        sendExcel: true,
+        label: 'Kirim lengkap ke Email dan Telegram',
+        progressLabel: 'Menjalankan server GitHub Actions untuk Email dan Telegram...',
+      },
+      { callbackId: callbackId, messageId: messageId }
     );
-    _sendTelegramChatAction(chatId, 'typing');
-    _dispatchOnDemand(chatId, {
-      filterPt: '',
-      skipEmail: false,
-      skipTelegram: false,
-      sendExcel: true,
-      progressMessageId: messageId,
-    });
     return;
   }
 
@@ -1313,20 +1503,18 @@ function _handleCallbackQuery(callbackQuery) {
       _answerCallbackQuery(callbackId, 'Kode PT tidak valid.');
       return;
     }
-    _answerCallbackQuery(callbackId, 'Mengambil data live PT ' + cleanPt + '...');
-    _editTelegramMessage(
+    _requestPinOrReject(
       chatId,
-      messageId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk PT ' + cleanPt + '...')
+      {
+        filterPt: cleanPt,
+        skipEmail: true,
+        skipTelegram: false,
+        sendExcel: false,
+        label: 'Segarkan data PT ' + cleanPt,
+        progressLabel: 'Menjalankan server GitHub Actions untuk PT ' + cleanPt + '...',
+      },
+      { callbackId: callbackId, messageId: messageId }
     );
-    _sendTelegramChatAction(chatId, 'typing');
-    _dispatchOnDemand(chatId, {
-      filterPt: cleanPt,
-      skipEmail: true,
-      skipTelegram: false,
-      sendExcel: false,
-      progressMessageId: messageId,
-    });
     return;
   }
 
@@ -1344,37 +1532,28 @@ function _handleTextMessage(message) {
   const cmd = parts[0].split('@')[0].toLowerCase();
   const arg = parts.slice(1).join(' ').trim();
 
-  // Mempermudah setup awal saat TELEGRAM_CHAT_ID belum diisi.
-  if (_getAllowedChatIds().length === 0) {
-    if (cmd === '/start' || cmd === '/id' || cmd === '/bantuan') {
-      _sendTelegramMessage(
-        chatId,
-        'Chat ID Telegram Anda: ' +
-          chatId +
-          '\n\nSalin angka tersebut ke Script Properties TELEGRAM_CHAT_ID dan GitHub Secret TELEGRAM_CHAT_ID agar bot mengenali Anda.'
-      );
-    }
-    return;
-  }
-
-  if (!_isAuthorizedChat(chatId)) {
-    Logger.log('Mengabaikan pesan dari chat_id tidak terdaftar: ' + chatId);
+  if (cmd === '/batal' || cmd === '/cancel') {
+    _clearPendingPinAction(chatId);
+    _sendTelegramMessage(chatId, 'Permintaan dibatalkan.', _buildBackToMenuMarkup());
     return;
   }
 
   if (cmd === '/start' || cmd === '/menu') {
+    _clearPendingPinAction(chatId);
     const view = _buildHomeMenu();
     _sendTelegramMessage(chatId, view.text, view.reply_markup);
     return;
   }
 
   if (cmd === '/bantuan' || cmd === '/help' || cmd === '/id') {
+    _clearPendingPinAction(chatId);
     const view = _buildHelpMenu(chatId);
     _sendTelegramMessage(chatId, view.text, view.reply_markup);
     return;
   }
 
   if (cmd === '/cek' || cmd === '/laporan') {
+    _clearPendingPinAction(chatId);
     if (arg) {
       const cleanPt = arg.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
       if (!cleanPt) {
@@ -1394,6 +1573,7 @@ function _handleTextMessage(message) {
   }
 
   if (cmd === '/data7' || cmd === '/ketersediaan') {
+    _clearPendingPinAction(chatId);
     if (arg) {
       const cleanPt = arg.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
       if (!cleanPt) {
@@ -1413,62 +1593,122 @@ function _handleTextMessage(message) {
   }
 
   if (cmd === '/segarkan' || cmd === '/refresh') {
-    if (arg) {
-      const cleanPt = arg.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-      if (!cleanPt) {
-        _sendTelegramMessage(
-          chatId,
-          'Kode PT belum terbaca. Contoh penulisan yang benar: /segarkan THIP, atau /segarkan saja.',
-          _buildBackToMenuMarkup()
-        );
-        return;
-      }
-      const sentPt = _sendTelegramMessage(
+    const parsedArgs = _parseRefreshCommandArgs(parts.slice(1));
+    if (parsedArgs.invalidPinFormat) {
+      _sendTelegramMessage(
         chatId,
-        _buildProgressStep1Text('Menjalankan server GitHub Actions untuk PT ' + cleanPt + '...')
+        'Kode PIN harus berupa 6 digit angka. Contoh: /segarkan atau /segarkan THIP lalu ketik PIN 6 digit.',
+        _buildBackToMenuMarkup()
       );
-      _sendTelegramChatAction(chatId, 'typing');
-      const ptMsgId = sentPt && sentPt.result && sentPt.result.message_id;
-      _dispatchOnDemand(chatId, {
-        filterPt: cleanPt,
-        skipEmail: true,
-        skipTelegram: false,
-        sendExcel: false,
-        progressMessageId: ptMsgId,
-      });
+      return;
+    }
+    if (parsedArgs.invalidPtFormat) {
+      _sendTelegramMessage(
+        chatId,
+        'Kode PT belum terbaca. Contoh penulisan yang benar: /segarkan THIP, atau /segarkan saja.',
+        _buildBackToMenuMarkup()
+      );
       return;
     }
 
-    const sentAll = _sendTelegramMessage(
-      chatId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions...')
-    );
-    _sendTelegramChatAction(chatId, 'typing');
-    const allMsgId = sentAll && sentAll.result && sentAll.result.message_id;
-    _dispatchOnDemand(chatId, {
-      filterPt: '',
-      skipEmail: true,
-      skipTelegram: false,
-      sendExcel: true,
-      progressMessageId: allMsgId,
-    });
+    const action = parsedArgs.cleanPt
+      ? {
+          filterPt: parsedArgs.cleanPt,
+          skipEmail: true,
+          skipTelegram: false,
+          sendExcel: false,
+          label: 'Segarkan data PT ' + parsedArgs.cleanPt,
+          progressLabel: 'Menjalankan server GitHub Actions untuk PT ' + parsedArgs.cleanPt + '...',
+        }
+      : {
+          filterPt: '',
+          skipEmail: true,
+          skipTelegram: false,
+          sendExcel: true,
+          label: 'Segarkan database dan Telegram',
+          progressLabel: 'Menjalankan server GitHub Actions...',
+        };
+
+    if (parsedArgs.pinCandidate) {
+      const verify = _verifyRefreshPin(chatId, parsedArgs.pinCandidate);
+      if (!verify.ok) {
+        _sendTelegramMessage(chatId, _buildPinErrorText(verify), _buildBackToMenuMarkup());
+        return;
+      }
+      _clearPendingPinAction(chatId);
+      _executePendingRefreshAction(chatId, action, null);
+      return;
+    }
+
+    _requestPinOrReject(chatId, action, null);
     return;
   }
 
   if (cmd === '/kirim_semua') {
-    const sentEmail = _sendTelegramMessage(
-      chatId,
-      _buildProgressStep1Text('Menjalankan server GitHub Actions untuk Email dan Telegram...')
-    );
-    _sendTelegramChatAction(chatId, 'typing');
-    const emailMsgId = sentEmail && sentEmail.result && sentEmail.result.message_id;
-    _dispatchOnDemand(chatId, {
+    const parsedEmailArgs = _parseRefreshCommandArgs(parts.slice(1));
+    if (parsedEmailArgs.invalidPinFormat) {
+      _sendTelegramMessage(
+        chatId,
+        'Kode PIN harus berupa 6 digit angka. Contoh: /kirim_semua lalu ketik PIN 6 digit.',
+        _buildBackToMenuMarkup()
+      );
+      return;
+    }
+
+    const emailAction = {
       filterPt: '',
       skipEmail: false,
       skipTelegram: false,
       sendExcel: true,
-      progressMessageId: emailMsgId,
-    });
+      label: 'Kirim lengkap ke Email dan Telegram',
+      progressLabel: 'Menjalankan server GitHub Actions untuk Email dan Telegram...',
+    };
+
+    if (parsedEmailArgs.pinCandidate) {
+      const verifyEmail = _verifyRefreshPin(chatId, parsedEmailArgs.pinCandidate);
+      if (!verifyEmail.ok) {
+        _sendTelegramMessage(chatId, _buildPinErrorText(verifyEmail), _buildBackToMenuMarkup());
+        return;
+      }
+      _clearPendingPinAction(chatId);
+      _executePendingRefreshAction(chatId, emailAction, null);
+      return;
+    }
+
+    _requestPinOrReject(chatId, emailAction, null);
+    return;
+  }
+
+  const pendingAction = _getPendingPinAction(chatId);
+  if (pendingAction) {
+    if (/^\d{6}$/.test(rawText)) {
+      const pinCheck = _verifyRefreshPin(chatId, rawText);
+      if (pinCheck.ok) {
+        _clearPendingPinAction(chatId);
+        _executePendingRefreshAction(chatId, pendingAction, null);
+        return;
+      }
+      if (pinCheck.reason === 'invalid') {
+        _setPendingPinAction(chatId, pendingAction);
+        _sendTelegramMessage(
+          chatId,
+          _buildPinErrorText(pinCheck) + '\n\nKetik 6 digit PIN yang benar atau ketuk Batal.',
+          _buildPinCancelMarkup()
+        );
+        return;
+      }
+      _clearPendingPinAction(chatId);
+      _sendTelegramMessage(chatId, _buildPinErrorText(pinCheck), _buildBackToMenuMarkup());
+      return;
+    }
+
+    _sendTelegramMessage(
+      chatId,
+      'Menunggu PIN 6 digit angka untuk "' +
+        pendingAction.label +
+        '".\n\nKetik 6 digit angka PIN atau ketuk Batal.',
+      _buildPinCancelMarkup()
+    );
     return;
   }
 
