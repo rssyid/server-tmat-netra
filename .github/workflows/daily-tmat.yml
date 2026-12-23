@@ -162,6 +162,6 @@ jobs:
           git add last_run_state.json
           if ! git diff --cached --quiet; then
             TODAY=$(TZ="Asia/Jakarta" date +"%Y-%m-%d")
-            git commit -q -m "chore(state): perbarui snapshot TMAT ($TODAY)"
+            git commit -q -m "chore(state): perbarui snapshot TMAT ($TODAY) [vercel skip]"
             git push -q origin HEAD:refs/heads/state
           fi
