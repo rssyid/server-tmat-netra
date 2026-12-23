@@ -105,13 +105,18 @@ export function formatLastUpdateDdMmYyyy(generatedAtIso?: string): string {
   return `${dd}/${mm}/${parts.year}`;
 }
 
+export const PT_SUMMARY_STATUS_NOTE_LINES = [
+  "Catatan: Terlambat berarti alat belum mengirim data lebih dari 3 sampai 24 jam.",
+  "Tidak kirim berarti alat belum mengirim data lebih dari 24 jam.",
+] as const;
+
 interface TableColumn {
   lines: string[];
   align: "left" | "right";
 }
 
 interface CellSpec {
-  text: string;
+  lines: string[];
   color: string;
   bold?: boolean;
 }
@@ -128,14 +133,17 @@ const COLUMNS: TableColumn[] = [
   { lines: ["Ketersediaan", "7 hari"], align: "right" },
 ];
 
-function formatProblemText(
+function formatProblemLines(
   problemCount: number,
   tidakKirim: number,
   terlambat: number
-): string {
+): string[] {
   return problemCount === 0
-    ? "0 alat"
-    : `${problemCount} alat (${tidakKirim} tidak kirim, ${terlambat} terlambat)`;
+    ? ["0 alat"]
+    : [
+        `${problemCount} alat`,
+        `(${tidakKirim} tidak kirim, ${terlambat} terlambat)`,
+      ];
 }
 
 function getProblemColor(
@@ -161,52 +169,62 @@ export async function renderPtSummaryTableToPngBlob(
   const captionHeight = 24;
   const headerHeight = 52;
   const rowHeight = 36;
+  const multiLineRowHeight = 46;
   const footerHeight = 40;
+  const multiLineFooterHeight = 48;
+  const noteTopGap = 12;
+  const noteLineHeight = 18;
   const cellPadX = 10;
   const headerPadX = 10;
   const lineHeight = 18;
+  const cellLineHeight = 17;
 
   const fontFamily = "Arial, Helvetica, sans-serif";
   const captionFont = `italic 15px ${fontFamily}`;
   const headerFont = `bold 14px ${fontFamily}`;
   const bodyFont = `15px ${fontFamily}`;
   const boldBodyFont = `bold 15px ${fontFamily}`;
+  const subBodyFont = `13px ${fontFamily}`;
+  const boldSubBodyFont = `bold 13px ${fontFamily}`;
+  const noteFont = `13px ${fontFamily}`;
 
   const dataRows: CellSpec[][] = ptSummaries.map((row) => {
     const problemCount = row.tidakKirim + row.terlambat;
     return [
-      { text: row.pt, color: "#111827", bold: true },
-      { text: row.region, color: "#374151" },
-      { text: String(row.total), color: "#111827" },
+      { lines: [row.pt], color: "#111827", bold: true },
+      { lines: [row.region], color: "#374151" },
+      { lines: [String(row.total)], color: "#111827" },
       {
-        text: formatProblemText(problemCount, row.tidakKirim, row.terlambat),
+        lines: formatProblemLines(problemCount, row.tidakKirim, row.terlambat),
         color: getProblemColor(problemCount, row.tidakKirim),
       },
       {
-        text:
+        lines: [
           row.avgTmatCm !== null
             ? `${formatDecimalId(row.avgTmatCm, 1)} cm`
             : "Kosong",
+        ],
         color: "#111827",
       },
       {
-        text: String(row.dryCount),
+        lines: [String(row.dryCount)],
         color: row.dryCount > 0 ? "#912018" : "#111827",
         bold: row.dryCount > 0,
       },
       {
-        text: `${formatDecimalId(row.totalRain7dMm, 1)} mm`,
+        lines: [`${formatDecimalId(row.totalRain7dMm, 1)} mm`],
         color: "#165B8C",
       },
       {
-        text:
+        lines: [
           row.avgSoilMoisturePct !== null
             ? formatPercentId(row.avgSoilMoisturePct)
             : "Kosong",
+        ],
         color: "#166534",
       },
       {
-        text: formatPercentId(row.avgAvailabilityPct7d),
+        lines: [formatPercentId(row.avgAvailabilityPct7d)],
         color: "#111827",
         bold: true,
       },
@@ -216,11 +234,11 @@ export async function renderPtSummaryTableToPngBlob(
   const footer = computePtSummaryFooter(ptSummaries);
   const footerLabel = "Total / Rata-rata";
   const footerCells: CellSpec[] = [
-    { text: footerLabel, color: "#111827", bold: true },
-    { text: "", color: "#111827", bold: true },
-    { text: String(footer.totalAlat), color: "#111827", bold: true },
+    { lines: [footerLabel], color: "#111827", bold: true },
+    { lines: [""], color: "#111827", bold: true },
+    { lines: [String(footer.totalAlat)], color: "#111827", bold: true },
     {
-      text: formatProblemText(
+      lines: formatProblemLines(
         footer.totalBermasalah,
         footer.totalTidakKirim,
         footer.totalTerlambat
@@ -229,33 +247,35 @@ export async function renderPtSummaryTableToPngBlob(
       bold: true,
     },
     {
-      text:
+      lines: [
         footer.avgTmatCm !== null
           ? `${formatDecimalId(footer.avgTmatCm, 1)} cm`
           : "Kosong",
+      ],
       color: "#111827",
       bold: true,
     },
     {
-      text: String(footer.totalDryCount),
+      lines: [String(footer.totalDryCount)],
       color: footer.totalDryCount > 0 ? "#912018" : "#111827",
       bold: true,
     },
     {
-      text: `${formatDecimalId(footer.avgRain7dMm, 1)} mm`,
+      lines: [`${formatDecimalId(footer.avgRain7dMm, 1)} mm`],
       color: "#165B8C",
       bold: true,
     },
     {
-      text:
+      lines: [
         footer.avgSoilMoisturePct !== null
           ? formatPercentId(footer.avgSoilMoisturePct)
           : "Kosong",
+      ],
       color: "#166534",
       bold: true,
     },
     {
-      text: formatPercentId(footer.avgAvailabilityPct7d),
+      lines: [formatPercentId(footer.avgAvailabilityPct7d)],
       color: "#111827",
       bold: true,
     },
@@ -267,7 +287,7 @@ export async function renderPtSummaryTableToPngBlob(
     throw new Error("Canvas 2D context tidak tersedia di browser.");
   }
 
-  // Auto-fit each column width tightly to its widest header/cell text
+  // Auto-fit each column width tightly to its widest header/cell text line
   const colWidths = COLUMNS.map((col, colIdx) => {
     let maxTextWidth = 0;
 
@@ -281,19 +301,31 @@ export async function renderPtSummaryTableToPngBlob(
 
     for (const row of dataRows) {
       const cell = row[colIdx];
-      ctx.font = cell.bold ? boldBodyFont : bodyFont;
-      maxTextWidth = Math.max(
-        maxTextWidth,
-        ctx.measureText(cell.text).width + cellPadX * 2
-      );
+      for (let l = 0; l < cell.lines.length; l += 1) {
+        ctx.font =
+          l > 0
+            ? cell.bold
+              ? boldSubBodyFont
+              : subBodyFont
+            : cell.bold
+              ? boldBodyFont
+              : bodyFont;
+        maxTextWidth = Math.max(
+          maxTextWidth,
+          ctx.measureText(cell.lines[l]).width + cellPadX * 2
+        );
+      }
     }
 
     if (colIdx >= 2) {
-      ctx.font = boldBodyFont;
-      maxTextWidth = Math.max(
-        maxTextWidth,
-        ctx.measureText(footerCells[colIdx].text).width + cellPadX * 2
-      );
+      const footerCell = footerCells[colIdx];
+      for (let l = 0; l < footerCell.lines.length; l += 1) {
+        ctx.font = l > 0 ? boldSubBodyFont : boldBodyFont;
+        maxTextWidth = Math.max(
+          maxTextWidth,
+          ctx.measureText(footerCell.lines[l]).width + cellPadX * 2
+        );
+      }
     }
 
     return Math.ceil(maxTextWidth);
@@ -309,11 +341,19 @@ export async function renderPtSummaryTableToPngBlob(
     colWidths[1] += footerLabelWidth - firstTwoWidth;
   }
 
+  const dataRowHeights = dataRows.map((row) =>
+    row.some((c) => c.lines.length > 1) ? multiLineRowHeight : rowHeight
+  );
+  const actualFooterHeight =
+    footer.totalBermasalah > 0 ? multiLineFooterHeight : footerHeight;
+  const dataTotalHeight = dataRowHeights.reduce((sum, h) => sum + h, 0);
+  const noteHeight = PT_SUMMARY_STATUS_NOTE_LINES.length * noteLineHeight;
+
   const tableWidth = colWidths.reduce((sum, w) => sum + w, 0);
   const logicalWidth = tableWidth + padX * 2;
-  const tableHeight =
-    headerHeight + dataRows.length * rowHeight + footerHeight;
-  const logicalHeight = padY * 2 + captionHeight + tableHeight;
+  const tableHeight = headerHeight + dataTotalHeight + actualFooterHeight;
+  const logicalHeight =
+    padY * 2 + captionHeight + tableHeight + noteTopGap + noteHeight;
 
   canvas.width = logicalWidth * scale;
   canvas.height = logicalHeight * scale;
@@ -387,13 +427,25 @@ export async function renderPtSummaryTableToPngBlob(
       if (!skipText) {
         const cell = values[i];
         ctx.fillStyle = cell.color;
-        ctx.font = cell.bold ? boldBodyFont : defaultFont;
         ctx.textAlign = col.align;
         ctx.textBaseline = "middle";
 
         const textX =
           col.align === "right" ? colX + width - cellPadX : colX + cellPadX;
-        ctx.fillText(cell.text, textX, y + height / 2);
+        const totalTextHeight = (cell.lines.length - 1) * cellLineHeight;
+        const startY = y + height / 2 - totalTextHeight / 2;
+
+        for (let l = 0; l < cell.lines.length; l += 1) {
+          ctx.font =
+            l > 0
+              ? defaultFont === boldBodyFont || cell.bold
+                ? boldSubBodyFont
+                : subBodyFont
+              : cell.bold
+                ? boldBodyFont
+                : defaultFont;
+          ctx.fillText(cell.lines[l], textX, startY + l * cellLineHeight);
+        }
       }
 
       if (!skipDivider) {
@@ -416,13 +468,21 @@ export async function renderPtSummaryTableToPngBlob(
   };
 
   let y = tableTop + headerHeight;
-  for (const row of dataRows) {
-    drawCellRow(y, rowHeight, "#FFFFFF", bodyFont, row);
-    y += rowHeight;
+  for (let r = 0; r < dataRows.length; r += 1) {
+    const h = dataRowHeights[r];
+    drawCellRow(y, h, "#FFFFFF", bodyFont, dataRows[r]);
+    y += h;
   }
 
   // Footer row (Total / Rata-rata spanning PT + Wilayah columns)
-  drawCellRow(y, footerHeight, "#F3F4F6", boldBodyFont, footerCells, true);
+  drawCellRow(
+    y,
+    actualFooterHeight,
+    "#F3F4F6",
+    boldBodyFont,
+    footerCells,
+    true
+  );
 
   // Strong top rule above footer & outer border
   ctx.strokeStyle = "#808080";
@@ -445,6 +505,20 @@ export async function renderPtSummaryTableToPngBlob(
     tableWidth - 1,
     tableHeight - 1
   );
+
+  // Plain-Indonesian status note below table
+  ctx.fillStyle = "#4B5563";
+  ctx.font = noteFont;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  const noteStartY = tableTop + tableHeight + noteTopGap;
+  for (let i = 0; i < PT_SUMMARY_STATUS_NOTE_LINES.length; i += 1) {
+    ctx.fillText(
+      PT_SUMMARY_STATUS_NOTE_LINES[i],
+      tableLeft,
+      noteStartY + i * noteLineHeight
+    );
+  }
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob((result) => resolve(result), "image/png")

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PtSummary } from "@/lib/types";
 import { formatDecimalId, formatPercentId } from "@/lib/format-id";
 import {
+  PT_SUMMARY_STATUS_NOTE_LINES,
   computePtSummaryFooter,
   copyPtSummaryImageToClipboard,
 } from "@/lib/pt-summary-image";
@@ -374,13 +375,16 @@ export function PtSummaryTable({
                       </span>
                     ) : (
                       <span
-                        className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-semibold ${
+                        className={`inline-flex flex-col items-start rounded-[4px] border px-2 py-1 text-xs font-semibold leading-tight ${
                           row.tidakKirim > 0
                             ? "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
                             : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                         }`}
                       >
-                        {problemCount} alat ({row.tidakKirim} tidak kirim, {row.terlambat} terlambat)
+                        <span>{problemCount} alat</span>
+                        <span className="text-[11px] font-medium">
+                          ({row.tidakKirim} tidak kirim, {row.terlambat} terlambat)
+                        </span>
                       </span>
                     )}
                   </td>
@@ -450,13 +454,16 @@ export function PtSummaryTable({
                     </span>
                   ) : (
                     <span
-                      className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-semibold ${
+                      className={`inline-flex flex-col items-start rounded-[4px] border px-2 py-1 text-xs font-semibold leading-tight ${
                         footer.totalTidakKirim > 0
                           ? "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
                           : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
                       }`}
                     >
-                      {footer.totalBermasalah} alat ({footer.totalTidakKirim} tidak kirim, {footer.totalTerlambat} terlambat)
+                      <span>{footer.totalBermasalah} alat</span>
+                      <span className="text-[11px] font-medium">
+                        ({footer.totalTidakKirim} tidak kirim, {footer.totalTerlambat} terlambat)
+                      </span>
                     </span>
                   )}
                 </td>
@@ -489,6 +496,9 @@ export function PtSummaryTable({
           )}
         </table>
       </div>
+      <p className="mt-3 text-xs leading-relaxed text-[#435350]">
+        {PT_SUMMARY_STATUS_NOTE_LINES.join(" ")}
+      </p>
     </section>
   );
 }
