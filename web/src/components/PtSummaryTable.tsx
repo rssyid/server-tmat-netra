@@ -187,7 +187,7 @@ export function PtSummaryTable({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[#435350]">Hujan 7 hari</div>
+                  <div className="text-[#435350]">Rata-rata Hujan 7 hari</div>
                   <div className="font-telemetry font-bold text-[#165B8C]">
                     {formatDecimalId(row.totalRain7dMm, 1)} mm
                   </div>
@@ -274,7 +274,7 @@ export function PtSummaryTable({
                 </div>
               </div>
               <div>
-                <div className="text-[#435350]">Hujan 7 hari</div>
+                <div className="text-[#435350]">Rata-rata Hujan 7 hari</div>
                 <div className="font-telemetry font-bold text-[#165B8C]">
                   {formatDecimalId(footer.avgRain7dMm, 1)} mm
                 </div>
@@ -322,7 +322,7 @@ export function PtSummaryTable({
                 Block Kering (&lt;40cm)
               </th>
               <th scope="col" className="px-3 py-3 text-right">
-                Hujan 7 hari
+                Rata-rata Hujan 7 hari
               </th>
               <th scope="col" className="px-3 py-3 text-right">
                 Kelembaban

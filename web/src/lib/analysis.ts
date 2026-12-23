@@ -15,6 +15,7 @@ import type {
   ChangeLabel,
   CompareStationEntry,
   DailyCount,
+  DailyRain,
   DeliveryStatus,
   FleetAnomalyRow,
   GpsStatus,
@@ -1116,6 +1117,34 @@ export function buildStationSummary(
   rain24hMm = round1(rain24hMm);
   rain7dMm = round1(rain7dMm);
 
+  const rainDateStrs = get7dCalendarDateStrings(checkTimeMs);
+  const rainSumByDate = new Map<string, number>();
+  const rainHasDataByDate = new Map<string, boolean>();
+  for (const d of rainDateStrs) {
+    rainSumByDate.set(d, 0);
+    rainHasDataByDate.set(d, false);
+  }
+  for (const pt of sorted7d) {
+    if (pt.rainMmHour !== null && Number.isFinite(pt.rainMmHour)) {
+      const { dateIso } = getWibParts(pt.timestampMs);
+      if (rainHasDataByDate.has(dateIso)) {
+        rainHasDataByDate.set(dateIso, true);
+        if (pt.rainMmHour > 0) {
+          rainSumByDate.set(
+            dateIso,
+            (rainSumByDate.get(dateIso) ?? 0) + pt.rainMmHour
+          );
+        }
+      }
+    }
+  }
+  const dailyRain7dMm: DailyRain[] = rainDateStrs.map((dateIso) => ({
+    dateIso,
+    rainMm: rainHasDataByDate.get(dateIso)
+      ? round1(rainSumByDate.get(dateIso) ?? 0)
+      : null,
+  }));
+
   let lastSoilMoisturePct: number | null = null;
   for (let i = sorted7d.length - 1; i >= 0; i -= 1) {
     if (sorted7d[i].soilMoisturePct !== null) {
@@ -1157,6 +1186,7 @@ export function buildStationSummary(
     lastRainMmHour,
     rain24hMm,
     rain7dMm,
+    dailyRain7dMm,
     lastSoilMoisturePct,
     gps,
     anomaliesCount7d: metrics7d.anomalyCount,
@@ -1203,7 +1233,6 @@ export function buildPtSummaries(stations: StationSummary[]): PtSummary[] {
     let dryCount = 0;
     let idealCount = 0;
     let wetCount = 0;
-    let totalRain7dMm = 0;
     let gpsLockedCount = 0;
 
     const tmatVals: number[] = [];
@@ -1226,7 +1255,6 @@ export function buildPtSummaries(stations: StationSummary[]): PtSummary[] {
       else if (st.tmatZone === "Ideal") idealCount += 1;
       else if (st.tmatZone === "Sangat dangkal") wetCount += 1;
 
-      totalRain7dMm += st.rain7dMm;
       if (st.lastSoilMoisturePct !== null) {
         soilVals.push(st.lastSoilMoisturePct);
       }
@@ -1237,6 +1265,37 @@ export function buildPtSummaries(stations: StationSummary[]): PtSummary[] {
         lats.push(st.gps.activeLat);
         lngs.push(st.gps.activeLng);
       }
+    }
+
+    const hasDailyRain = group.stations.some(
+      (st) => Array.isArray(st.dailyRain7dMm) && st.dailyRain7dMm.length > 0
+    );
+    let totalRain7dMm = 0;
+    if (hasDailyRain) {
+      const dayRainVals = new Map<string, number[]>();
+      for (const st of group.stations) {
+        for (const entry of st.dailyRain7dMm ?? []) {
+          if (entry.rainMm !== null && Number.isFinite(entry.rainMm)) {
+            let vals = dayRainVals.get(entry.dateIso);
+            if (!vals) {
+              vals = [];
+              dayRainVals.set(entry.dateIso, vals);
+            }
+            vals.push(entry.rainMm);
+          }
+        }
+      }
+      let sumDailyAvg = 0;
+      for (const vals of dayRainVals.values()) {
+        if (vals.length > 0) {
+          sumDailyAvg += vals.reduce((a, b) => a + b, 0) / vals.length;
+        }
+      }
+      totalRain7dMm = round1(sumDailyAvg);
+    } else if (total > 0) {
+      totalRain7dMm = round1(
+        group.stations.reduce((sum, st) => sum + st.rain7dMm, 0) / total
+      );
     }
 
     const avgAvailabilityPct7d = expected7d

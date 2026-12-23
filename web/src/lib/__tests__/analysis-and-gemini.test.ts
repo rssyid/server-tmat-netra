@@ -27,6 +27,7 @@ import {
   buildDeterministicAnomaliesAnalysis,
   buildDeterministicOverviewAnalysis,
   buildOverviewPayload,
+  buildPtSummaries,
   buildStationSummary,
   classifyDeliveryStatus,
   classifyTmatZone,
@@ -1136,5 +1137,47 @@ describe("Bahasa Indonesia polos sanitizer, Gemini fallback, and cache cooldown"
         delete process.env.GEMINI_MODEL;
       }
     }
+  });
+});
+
+describe("buildPtSummaries daily-averaged 7d rainfall", () => {
+  it("sums daily averages across devices, excludes offline days from denominator, keeps 0 mm, and excludes H-0", () => {
+    // Check date in WIB: 2026-12-15 -> 7 full days H-7..H-1 are 2026-12-08..2026-12-14
+    const checkMs = new Date("2026-12-15T10:00:00+07:00").getTime();
+    const metaA = { ...BASE_META, name: "PT A E1 - A1", imei: "111", pt: "PT A" };
+    const metaB = { ...BASE_META, name: "PT A E1 - A2", imei: "222", pt: "PT A" };
+
+    const seriesA = [
+      // 2026-12-08: 10 mm
+      makePoint("2026-12-08T08:00:00+07:00", { rainMmHour: 4 }),
+      makePoint("2026-12-08T09:00:00+07:00", { rainMmHour: 6 }),
+      // 2026-12-09: 20 mm (device B offline on this day -> avg = 20)
+      makePoint("2026-12-09T08:00:00+07:00", { rainMmHour: 20 }),
+      // 2026-12-10: 12 mm (device B reports 0 mm -> avg = (12 + 0)/2 = 6)
+      makePoint("2026-12-10T08:00:00+07:00", { rainMmHour: 12 }),
+      // 2026-12-15 (H-0, today): 100 mm -> MUST be excluded from H-7..H-1
+      makePoint("2026-12-15T08:00:00+07:00", { rainMmHour: 100 }),
+    ];
+
+    const seriesB = [
+      // 2026-12-08: 6 mm -> avg with A = (10 + 6)/2 = 8
+      makePoint("2026-12-08T10:00:00+07:00", { rainMmHour: 6 }),
+      // 2026-12-09: null only (offline for rain) -> excluded from denominator
+      makePoint("2026-12-09T10:00:00+07:00", { rainMmHour: null }),
+      // 2026-12-10: 0 mm (active report) -> INCLUDED in denominator
+      makePoint("2026-12-10T10:00:00+07:00", { rainMmHour: 0 }),
+      // 2026-12-14: 5 mm (device A has no rain data) -> avg = 5
+      makePoint("2026-12-14T10:00:00+07:00", { rainMmHour: 5 }),
+      // 2026-12-15 (H-0, today): 50 mm -> MUST be excluded from H-7..H-1
+      makePoint("2026-12-15T09:00:00+07:00", { rainMmHour: 50 }),
+    ];
+
+    const stA = buildStationSummary(metaA, seriesA, null, "7d", checkMs);
+    const stB = buildStationSummary(metaB, seriesB, null, "7d", checkMs);
+
+    const summaries = buildPtSummaries([stA, stB]);
+    expect(summaries).toHaveLength(1);
+    // Expected: 8 (Dec 8) + 20 (Dec 9) + 6 (Dec 10) + 5 (Dec 14) = 39.0 mm
+    expect(summaries[0].totalRain7dMm).toBe(39);
   });
 });

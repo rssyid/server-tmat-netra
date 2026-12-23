@@ -118,7 +118,7 @@ const COLUMNS: TableColumn[] = [
   { lines: ["Bermasalah"], width: 265, align: "left" },
   { lines: ["Rata-rata", "TMAT"], width: 120, align: "right" },
   { lines: ["Block Kering", "(<40cm)"], width: 125, align: "right" },
-  { lines: ["Hujan", "7 hari"], width: 110, align: "right" },
+  { lines: ["Rata-rata", "Hujan 7 hari"], width: 125, align: "right" },
   { lines: ["Kelembaban"], width: 105, align: "right" },
   { lines: ["Ketersediaan", "7 hari"], width: 115, align: "right" },
 ];

@@ -141,6 +141,11 @@ export interface DailyCount {
   count: number;
 }
 
+export interface DailyRain {
+  dateIso: string;
+  rainMm: number | null;
+}
+
 export interface StationSummary {
   meta: StationMeta;
   status: DeliveryStatus;
@@ -160,6 +165,7 @@ export interface StationSummary {
   lastRainMmHour: number | null;
   rain24hMm: number;
   rain7dMm: number;
+  dailyRain7dMm?: DailyRain[];
   lastSoilMoisturePct: number | null;
   gps: GpsStatus;
   anomaliesCount7d: number;
