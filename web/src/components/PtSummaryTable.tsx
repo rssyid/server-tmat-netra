@@ -1,11 +1,17 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { PtSummary } from "@/lib/types";
 import { formatDecimalId, formatPercentId } from "@/lib/format-id";
+import {
+  computePtSummaryFooter,
+  copyPtSummaryImageToClipboard,
+} from "@/lib/pt-summary-image";
 
 interface PtSummaryTableProps {
   ptSummaries: PtSummary[];
   activePt: string;
+  generatedAtIso?: string;
   onViewPtInList: (pt: string) => void;
   onViewPtInMap: (pt: string) => void;
   onClearPt: () => void;
@@ -14,10 +20,56 @@ interface PtSummaryTableProps {
 export function PtSummaryTable({
   ptSummaries,
   activePt,
+  generatedAtIso,
   onViewPtInList,
   onViewPtInMap,
   onClearPt,
 }: PtSummaryTableProps) {
+  const [copyState, setCopyState] = useState<"idle" | "copying" | "copied">(
+    "idle"
+  );
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const footer = computePtSummaryFooter(ptSummaries);
+
+  const handleCopyImage = async () => {
+    if (copyState === "copying" || ptSummaries.length === 0) return;
+
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+
+    setCopyState("copying");
+    setCopyMessage(null);
+
+    const result = await copyPtSummaryImageToClipboard(
+      ptSummaries,
+      generatedAtIso
+    );
+
+    if (result.ok) {
+      setCopyState("copied");
+      setCopyMessage("Gambar HD tersalin ke clipboard.");
+      resetTimerRef.current = setTimeout(() => {
+        setCopyState("idle");
+        setCopyMessage(null);
+      }, 2500);
+    } else {
+      setCopyState("idle");
+      setCopyMessage(result.error ?? "Gagal menyalin gambar HD.");
+    }
+  };
+
   return (
     <section
       aria-labelledby="heading-rekap-pt"
@@ -32,16 +84,42 @@ export function PtSummaryTable({
             Pilih Lihat daftar atau Lihat peta pada baris PT untuk menyaring seluruh ruang kerja.
           </p>
         </div>
-        {activePt !== "Semua" && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onClearPt}
-            className="btn-secondary shrink-0 text-xs sm:text-sm"
+            onClick={handleCopyImage}
+            disabled={copyState === "copying" || ptSummaries.length === 0}
+            className="btn-secondary min-h-[44px] shrink-0 text-xs sm:text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Tampilkan semua PT
+            {copyState === "copying"
+              ? "Menyalin..."
+              : copyState === "copied"
+                ? "Gambar HD tersalin"
+                : "Salin Gambar HD"}
           </button>
-        )}
+          {activePt !== "Semua" && (
+            <button
+              type="button"
+              onClick={onClearPt}
+              className="btn-secondary min-h-[44px] shrink-0 text-xs sm:text-sm"
+            >
+              Tampilkan semua PT
+            </button>
+          )}
+        </div>
       </div>
+
+      {copyMessage && (
+        <p
+          role="status"
+          aria-live="polite"
+          className={`mb-3 text-xs font-medium sm:text-sm ${
+            copyState === "copied" ? "text-[#166534]" : "text-[#92400E]"
+          }`}
+        >
+          {copyMessage}
+        </p>
+      )}
 
       {/* Tampilan kartu untuk layar ponsel dan tablet kecil */}
       <div className="grid grid-cols-1 gap-3 md:hidden">
@@ -103,7 +181,7 @@ export function PtSummaryTable({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[#435350]">Blok kering</div>
+                  <div className="text-[#435350]">Block Kering (&lt;40cm)</div>
                   <div className="font-telemetry font-bold text-[#132422]">
                     {row.dryCount} blok
                   </div>
@@ -149,6 +227,75 @@ export function PtSummaryTable({
             </article>
           );
         })}
+
+        {ptSummaries.length > 0 && (
+          <article className="rounded-[6px] border-2 border-[#C9D3CE] bg-[#EDF1EE] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C9D3CE] pb-2">
+              <span className="font-[family-name:var(--font-archivo)] text-base font-bold text-[#132422]">
+                Total / Rata-rata ({footer.ptCount} PT)
+              </span>
+              <span
+                className={`rounded-[4px] border px-2 py-0.5 text-xs font-semibold ${
+                  footer.totalTidakKirim > 0
+                    ? "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
+                    : footer.totalBermasalah > 0
+                      ? "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
+                      : "border-[#A7DFBE] bg-[#ECFDF5] text-[#166534]"
+                }`}
+              >
+                {footer.totalBermasalah > 0
+                  ? `${footer.totalBermasalah} bermasalah`
+                  : "Semua aktif"}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+              <div>
+                <div className="text-[#435350]">Total alat</div>
+                <div className="font-telemetry font-bold text-[#132422]">
+                  {footer.totalAlat} alat
+                </div>
+              </div>
+              <div>
+                <div className="text-[#435350]">Rata-rata TMAT</div>
+                <div className="font-telemetry font-bold text-[#132422]">
+                  {footer.avgTmatCm !== null
+                    ? `${formatDecimalId(footer.avgTmatCm, 1)} cm`
+                    : "Kosong"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#435350]">Block Kering (&lt;40cm)</div>
+                <div
+                  className={`font-telemetry font-bold ${
+                    footer.totalDryCount > 0 ? "text-[#912018]" : "text-[#132422]"
+                  }`}
+                >
+                  {footer.totalDryCount} blok
+                </div>
+              </div>
+              <div>
+                <div className="text-[#435350]">Hujan 7 hari</div>
+                <div className="font-telemetry font-bold text-[#165B8C]">
+                  {formatDecimalId(footer.avgRain7dMm, 1)} mm
+                </div>
+              </div>
+              <div>
+                <div className="text-[#435350]">Kelembaban</div>
+                <div className="font-telemetry font-bold text-[#166534]">
+                  {footer.avgSoilMoisturePct !== null
+                    ? formatPercentId(footer.avgSoilMoisturePct)
+                    : "Kosong"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#435350]">Ketersediaan 7 hari</div>
+                <div className="font-telemetry font-bold text-[#132422]">
+                  {formatPercentId(footer.avgAvailabilityPct7d)}
+                </div>
+              </div>
+            </div>
+          </article>
+        )}
       </div>
 
       {/* Tampilan tabel desktop */}
@@ -172,7 +319,7 @@ export function PtSummaryTable({
                 Rata-rata TMAT
               </th>
               <th scope="col" className="px-3 py-3 text-right">
-                Blok kering
+                Block Kering (&lt;40cm)
               </th>
               <th scope="col" className="px-3 py-3 text-right">
                 Hujan 7 hari
@@ -284,6 +431,62 @@ export function PtSummaryTable({
               );
             })}
           </tbody>
+          {ptSummaries.length > 0 && (
+            <tfoot>
+              <tr className="border-t-2 border-[#C9D3CE] bg-[#EDF1EE] font-bold text-[#132422]">
+                <td className="px-3 py-3 font-[family-name:var(--font-archivo)]">
+                  Total / Rata-rata
+                </td>
+                <td className="px-3 py-3 text-[#435350]">
+                  {footer.ptCount} PT
+                </td>
+                <td className="font-telemetry px-3 py-3 text-right">
+                  {footer.totalAlat}
+                </td>
+                <td className="px-3 py-3">
+                  {footer.totalBermasalah === 0 ? (
+                    <span className="inline-flex items-center rounded-[4px] border border-[#A7DFBE] bg-[#ECFDF5] px-2 py-0.5 text-xs font-semibold text-[#166534]">
+                      0 alat
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center rounded-[4px] border px-2 py-0.5 text-xs font-semibold ${
+                        footer.totalTidakKirim > 0
+                          ? "border-[#F5B8B4] bg-[#FEF2F2] text-[#912018]"
+                          : "border-[#E7C27B] bg-[#FEF3C7] text-[#92400E]"
+                      }`}
+                    >
+                      {footer.totalBermasalah} alat ({footer.totalTidakKirim} tidak kirim, {footer.totalTerlambat} terlambat)
+                    </span>
+                  )}
+                </td>
+                <td className="font-telemetry px-3 py-3 text-right">
+                  {footer.avgTmatCm !== null
+                    ? `${formatDecimalId(footer.avgTmatCm, 1)} cm`
+                    : "Kosong"}
+                </td>
+                <td
+                  className={`font-telemetry px-3 py-3 text-right ${
+                    footer.totalDryCount > 0 ? "text-[#912018]" : "text-[#132422]"
+                  }`}
+                >
+                  {footer.totalDryCount}
+                </td>
+                <td className="font-telemetry px-3 py-3 text-right text-[#165B8C]">
+                  {formatDecimalId(footer.avgRain7dMm, 1)} mm
+                </td>
+                <td className="font-telemetry px-3 py-3 text-right text-[#166534]">
+                  {footer.avgSoilMoisturePct !== null
+                    ? formatPercentId(footer.avgSoilMoisturePct)
+                    : "Kosong"}
+                </td>
+                <td className="font-telemetry px-3 py-3 text-right">
+                  {formatPercentId(footer.avgAvailabilityPct7d)}
+                </td>
+                <td className="px-3 py-3" />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </section>

@@ -1460,6 +1460,7 @@ export function OverviewClient({
                     <PtSummaryTable
                       ptSummaries={payload.ptSummaries}
                       activePt={filters.pt}
+                      generatedAtIso={payload.generatedAtIso}
                       onViewPtInList={(pt) =>
                         handleViewPtInWorkspace(pt, "daftar")
                       }
