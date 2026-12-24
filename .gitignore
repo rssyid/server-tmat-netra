@@ -1,6 +1,9 @@
 .env
 reports/
 state/
+data/
+.venv/
+buat-env.sh
 logs/
 __pycache__/
 *.pyc
