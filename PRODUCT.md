@@ -8,48 +8,45 @@ web
 
 ## Users
 
-Tim teknis dan operator lapangan pemantauan tinggi muka air tanah (TMAT) perkebunan KPN Plantations (Kalimantan Barat dan Riau). Mereka membuka email laporan pagi pukul 07.00 WIB lewat aplikasi Gmail di ponsel, sering kali di lapangan atau di bawah cahaya terang, untuk langsung menentukan blok mana yang perlu pengecekan sinyal, baterai, atau fisik alat hari itu.
+Dua kelompok pengguna utama di perkebunan KPN Plantations (Kalimantan Barat dan Riau) yang sama pentingnya:
+
+1. Operator dan tim teknis kantor di desktop yang memantau matriks TMAT 24 jam per PT, membaca grafik multi-hari (TMAT, kelembapan tanah, curah hujan), dan mengunduh data Excel.
+2. Teknisi lapangan di ponsel (sering di bawah cahaya terang dengan sinyal GSM atau Starlink terbatas) yang membuka halaman untuk langsung mengecek alat bermasalah, melihat status jaringan serta tren 24 jam, membuka Netra360, dan menyalin laporan ke WhatsApp.
 
 ## Product Purpose
 
-Memberi laporan harian otomatis setiap pukul 07.00 WIB tentang kapan terakhir kali setiap sensor TMAT mengirim data pada tabel Historical TMAT / Water Table (cm) di datalab.netra360.id. Keberhasilan berarti teknisi lapangan langsung menangkap seluruh alat yang berhenti mengirim atau terlambat pada layar pertama ponsel dalam hitungan detik, mengetahui lokasi persis (PT, Estate, Blok), lama berhenti, nilai TMAT terakhir, serta dapat langsung membuka halaman detail baterai dan sinyal alat tersebut di Netra360.
+Menyediakan halaman arsip TMAT per jam berbasis SQLite yang ringan, cepat muat, dan tanpa proses build di VPS ([serve.py](file:///home/antigravity/rssyid/server-tmat-netra/serve.py) dan [grafik.js](file:///home/antigravity/rssyid/server-tmat-netra/assets/grafik.js)), berdampingan dengan pengambil data per jam ([archive_hourly.py](file:///home/antigravity/rssyid/server-tmat-netra/archive_hourly.py)), ekspor Excel ([ekspor.py](file:///home/antigravity/rssyid/server-tmat-netra/ekspor.py)), serta skrip laporan WhatsApp ([wa_harian.py](file:///home/antigravity/rssyid/server-tmat-netra/wa_harian.py) dan [wa_menu.py](file:///home/antigravity/rssyid/server-tmat-netra/wa_menu.py)).
 
 ## Positioning
 
-Tidak seperti notifikasi Grafana mentah atau laporan korporat umum yang menyembunyikan masalah di balik tabel panjang, laporan ini menaruh daftar blok alat bermasalah di urutan paling atas, memetakan nama stasiun otomatis ke kode PT/Estate/Blok resmi (termasuk pengecualian seperti PLD/PLDK dan SUM/SUMK), mencari mundur hingga all-time jika alat mati lebih dari 7 hari, melacak perubahan status sejak kemarin, dan menautkan setiap alat bermasalah langsung ke tampilan baterai dan sinyal (TMAT Single View berdasarkan IMEI).
+Berbeda dari dasbor Grafana yang berat di sinyal lapangan atau tampilan berita yang menyembunyikan data di layar kecil, halaman ini menempatkan ringkasan kondisi dan daftar `Perlu dicek` di bagian paling atas, menyediakan tombol satu ketuk `Salin teks WhatsApp` dan tautan langsung ke Netra360, menampilkan matriks 24 jam penuh di desktop, serta mengubah matriks menjadi baris ringkas berisi TMAT, baterai, jaringan, dan pita 24 jam di layar HP.
 
 ## Operating Context
 
-- Pengiriman harian pukul 07.00 WIB (Asia/Jakarta) melalui automasi Antigravity dan plugin Gmail (dengan fallback draft otomatis bila mode unattended aktif, serta opsi SMTP di `.env`).
-- Email HTML inline-CSS yang wajib tampil rapi di Gmail Android, Gmail iOS, dan Gmail Web tanpa bergantung pada JavaScript atau stylesheet eksternal.
-- Lampiran wajib berupa buku kerja Excel (`.xlsx`) 3 sheet (`Alat Bermasalah`, `Semua Alat`, `Rekap per PT`) untuk arsip dan pengolahan lanjut.
-- Subjek email wajib aman dari karakter khusus shell Windows (`"`, `%`, `&`, `|`, `<`, `>`).
+- Berjalan di VPS memakai Python standar (`ThreadingHTTPServer`) membaca SQLite mode baca-saja (`data/tmat.db`) yang diisi tiap jam pada menit ke-10 oleh `archive_hourly.py`.
+- Tanpa build step dan tanpa CDN eksternal; memakai font lokal `Mona Sans` dan `JetBrains Mono` di `assets/fonts/` dengan cache panjang agar tetap ringan pada sambungan GSM/Starlink.
+- Skrip WhatsApp harian (`wa_harian.py`) dan menu bot (`wa_menu.py`) mengimpor langsung fungsi data dan format teks dari `serve.py`.
 
 ## Capabilities and Constraints
 
-- Sumber data aktual: Grafana v11.5.2 `TMAT Multi View` (`orgId=19`, datasource InfluxDB `new_nsense_2_db`), saat ini memantau 57 stasiun di wilayah `Kalbar` dan `Riau` pada 10 PT (`BAS`, `GAN`, `JJP`, `NJP`, `PANP`, `PLD`, `PTW`, `SAM`, `SUM`, `THIP`).
-- Ambang status: `Aktif` (3 jam terakhir atau lebih baru), `Terlambat` (lebih dari 3 sampai 24 jam), `Tidak kirim` (lebih dari 24 jam atau belum pernah mengirim data).
-- Tautan detail alat: `https://datalab.netra360.id/d/tmat-kpn-single/tmat-single-view?orgId=19&var-station=<IMEI>`.
-- State harian tersimpan di `state/last_run_state.json` untuk mendeteksi `Baru tidak kirim`, `Baru terlambat`, `Kembali aktif`, `Membaik`, `Masih tidak kirim`, `Masih terlambat`, `Tetap aktif`, `Alat baru`, atau `Data pertama`.
-- Email error terpisah dikirim bila pengambilan data tetap gagal setelah 3 kali percobaan ulang.
-- Aturan bahasa & penulisan yang mengikat: Bahasa Indonesia polos (`bahasa-indonesia-plain`, EYD, sentence case, format tanggal `11 Desember 2026`, jam pakai titik `07.00 WIB`, desimal koma `-36,6 cm`, piramida terbalik, evaluasi RASA) dan kepatuhan penuh `antislop` mode DURING (termasuk larangan tanda pisah em dash `—` sesuai R-02).
-
-## Evidence on Hand
-
-- Data live terverifikasi dari `datalab.netra360.id` per 11 Desember 2026 pukul 17.15 WIB: 57 alat total (55 aktif, 0 terlambat, 2 tidak kirim: `THIP EBO - 75-11` terakhir 7 Desember 2026 pukul 05.00 WIB dengan TMAT -36,6 cm; `THIP BEL - 49-33` terakhir 10 Desember 2026 pukul 09.00 WIB dengan TMAT -44,9 cm).
-- Belum ada logo resmi perusahaan atau aset gambar yang diberikan pengguna; desain tidak boleh mengarang logo, angka fiktif, atau klaim yang tidak berasal dari data nyata.
+- Sumber data: Grafana `TMAT Multi View` (`datalab.netra360.id`, `orgId=19`), memantau stasiun di wilayah `Kalbar` dan `Riau`.
+- Ambang status pengiriman: `Aktif` (`<= 3 jam`), `Terlambat` (`> 3` sampai `24 jam`), `Tidak kirim` (`> 24 jam`), `Tidak ada data` (belum ada di arsip).
+- Ambang baterai (SOC): `Lemah` (`< 30%`), `Waspada` (`30` sampai `50%`), `Normal` (`> 50%`).
+- Ambang jaringan (RTT): `Baik` (`< 150 ms`), `Waspada` (`150` sampai `500 ms`), `Lemah` (`> 500 ms`).
+- Ambang zona TMAT KPN: `Kering` (`< -40 cm`), `Ideal` (`-40` sampai `-10 cm`), `Sangat dangkal` (`> -10 cm`).
+- Tautan detail perangkat eksternal: `https://datalab.netra360.id/d/tmat-kpn-single/tmat-single-view?orgId=19&var-station=<IMEI>`.
+- Aturan bahasa: Bahasa Indonesia polos EYD (`bahasa-indonesia-plain`, sentence case, tanpa tanda pisah em dash, tanggal penuh `24 Desember 2026`, jam bertitik `16.00 WIB`, desimal koma `-36,6 cm`, ejaan baku `kelembapan`).
 
 ## Product Principles
 
-1. Alat bermasalah selalu muncul paling atas dan menjadi fokus utama layar pertama ponsel.
-2. Satu ketukan dari laporan menuju aksi: setiap alat bermasalah langsung tertaut ke tampilan baterai dan sinyal di Netra360.
-3. Bahasa Indonesia polos, lugas, dan akurat: bisa dipahami teknisi lapangan pada bacaan pertama tanpa jargon birokrasi atau istilah Inggris yang tidak perlu.
-4. Dapat dibaca di cahaya terang lapangan: kontras tinggi (WCAG AA/AAA), tanpa geser samping pada bagian prioritas, dan status selalu dijelaskan dengan teks (tidak pernah warna saja).
-5. Jujur pada data: tampilkan hanya angka, status, dan perubahan nyata dari sensor, termasuk kondisi kosong (semua aktif) dan kondisi gagal ambil data yang jelas langkah berikutnya.
+1. Alat yang perlu dicek selalu tampil di layar pertama, lengkap dengan nilai TMAT terakhir, penyebab gangguan, tombol `Salin teks WhatsApp`, dan tautan `Buka Netra360`.
+2. Informasi jaringan dan tren 24 jam tidak boleh hilang pada layar HP (`<= 900px`).
+3. Bahasa Indonesia polos, aktif, dan bebas campuran istilah Inggris yang tidak perlu.
+4. Siap dibaca di bawah cahaya terang lapangan: kontras WCAG AA/AAA, status selalu menggabungkan warna dan label teks eksplisit, serta target sentuh minimal `44px`.
+5. Arsitektur ringkas: jaga kontrak `archive_hourly.py`, `wa_harian.py`, `wa_menu.py`, dan `ekspor.py` tetap stabil.
 
 ## Accessibility & Inclusion
 
-- Kontras teks minimum WCAG AA (4,5:1 teks normal, 3:1 teks besar dan batas komponen) untuk keterbacaan di luar ruangan pada layar ponsel.
-- Status tidak pernah mengandalkan warna saja; selalu berpasangan dengan label teks eksplisit (`Tidak kirim`, `Terlambat`, `Aktif`).
-- Target sentuh tautan/tombol minimal 44x44 px di ponsel dengan jarak antar tautan yang jelas.
-- Format angka, tanggal, dan waktu ramah dyscalculia serta konsisten EYD (tanpa tumpukan angka dalam satu kalimat, bulan ditulis penuh, pemisah desimal koma).
+- Kontras teks minimum WCAG AA (`>= 4,5:1` teks normal, `>= 3:1` teks besar dan batas kontrol).
+- Status pengiriman, baterai, jaringan, dan zona TMAT selalu membawa label teks eksplisit selain warna.
+- Seluruh tombol, filter chip, select, dan input tanggal memiliki tinggi sentuh minimum `44px`, fokus keyboard jelas, dan menghormati `prefers-reduced-motion: reduce`.

@@ -1,7 +1,7 @@
-/* Grafik gabungan TMAT (garis), kelembaban tanah (garis), curah hujan (batang)
-   satu panel dengan tiga sumbu. Seret untuk zoom, gulir untuk zoom, klik ganda
-   reset, tahan kursor untuk melihat nilai. Tombol salin gambar menyalin PNG
-   berisi judul dan keterangan di atas grafik. */
+/* Grafik gabungan TMAT (garis), kelembapan tanah (garis), curah hujan (batang)
+   satu panel dengan tiga sumbu dan garis batas ambang KPN (-40 cm dan -10 cm).
+   Seret atau gulir untuk memperbesar, klik dua kali untuk kembali, arahkan
+   kursor atau ketuk layar untuk membaca nilai per jam. */
 (function () {
   'use strict';
 
@@ -13,7 +13,7 @@
   if (!rows.length) return;
 
   var NS = 'http://www.w3.org/2000/svg';
-  var M = { kiri: 56, kanan: 100, atas: 24, bawah: 26 };
+  var M = { kiri: 56, kanan: 102, atas: 22, bawah: 26 };
   var full = { t0: rows[0][0], t1: rows[rows.length - 1][0] };
   if (full.t1 <= full.t0) full.t1 = full.t0 + 3600000;
   var view = { t0: full.t0, t1: full.t1 };
@@ -22,19 +22,51 @@
   var hover = null;
   var geom = null;
 
-  var fmtJam = new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
-  });
-  var fmtTanggal = new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', day: '2-digit', month: '2-digit', year: '2-digit'
-  });
-  var fmtTanggalPendek = new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', day: '2-digit', month: '2-digit'
-  });
-  var fmtLengkap = new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false
+  var BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var BULAN_PENUH = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+  var fmtBagian = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
   });
   var fmtAngka = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 });
+
+  function bagianWib(ms) {
+    var out = {};
+    fmtBagian.formatToParts(new Date(ms)).forEach(function (p) {
+      if (p.type !== 'literal') out[p.type] = p.value;
+    });
+    var idx = Number(out.month) - 1;
+    return {
+      hari: Number(out.day),
+      bulan: BULAN[idx] || out.month,
+      bulanPenuh: BULAN_PENUH[idx] || out.month,
+      tahun: out.year,
+      jam: out.hour + '.' + out.minute
+    };
+  }
+
+  function formatJam(ms) {
+    var w = bagianWib(ms);
+    return w.hari + ' ' + w.bulan + ' ' + w.jam;
+  }
+
+  function formatTanggal(ms, singkat) {
+    var w = bagianWib(ms);
+    return singkat ? (w.hari + ' ' + w.bulan) : (w.hari + ' ' + w.bulan + ' ' + w.tahun);
+  }
+
+  function formatLengkap(ms) {
+    var w = bagianWib(ms);
+    return w.hari + ' ' + w.bulanPenuh + ' ' + w.tahun + ' pukul ' + w.jam + ' WIB';
+  }
 
   function el(name, attrs, text) {
     var node = document.createElementNS(NS, name);
@@ -55,7 +87,7 @@
     return out;
   }
 
-  // skala hujan dibuat pas dengan datanya, bukan plus 50 mm, supaya batang tinggi
+  // skala hujan disesuaikan dengan data agar batang tetap mudah terbaca
   function batasHujan(max) {
     var m = Math.max(0, max) * 1.1;
     var langkah = [5, 10, 20, 25, 50, 100, 200, 250, 500];
@@ -88,9 +120,8 @@
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-    // margin menyempit di layar kecil supaya area plot tetap lega
     var sempit = W < 480;
-    var mk = sempit ? { kiri: 40, kanan: 88 } : M;
+    var mk = sempit ? { kiri: 42, kanan: 82 } : M;
     var plotW = W - mk.kiri - mk.kanan;
     var plotH = H - M.atas - M.bawah;
     var atas = M.atas;
@@ -98,9 +129,7 @@
     var kiriPlot = mk.kiri;
     var kananPlot = mk.kiri + plotW;
 
-    // dua zona dalam satu panel: TMAT + kelembaban di atas, hujan di pita
-    // bawah dengan skalanya sendiri, jadi batang tidak pernah menyentuh garis TMAT
-    var jarak = 14;
+    var jarak = 16;
     var tinggiHujan = Math.round(plotH * 0.28);
     var tinggiUtama = plotH - tinggiHujan - jarak;
     var utamaAtas = atas;
@@ -113,7 +142,8 @@
     var dalam = rows.filter(function (r) { return r[0] >= t0 - 3600000 && r[0] <= t1 + 3600000; });
 
     var tmatVals = dalam.map(function (r) { return r[1]; }).filter(function (v) { return typeof v === 'number'; });
-    var tmatLo = Math.min(-10, Math.floor((tmatVals.length ? Math.min.apply(null, tmatVals) : -40) / 10) * 10);
+    var tmatMinData = tmatVals.length ? Math.min.apply(null, tmatVals) : -45;
+    var tmatLo = Math.min(-45, Math.floor(tmatMinData / 10) * 10);
     var yTmat = function (v) {
       return utamaAtas + (Math.max(tmatLo, Math.min(0, v)) / tmatLo) * tinggiUtama;
     };
@@ -126,31 +156,48 @@
       return hujanBawah - (Math.max(0, Math.min(hujanHi, v)) / hujanHi) * tinggiHujan;
     };
 
-    // kisi dari tick TMAT, label sumbu kiri
+    // kisi TMAT dan sumbu kiri
     ticks(tmatLo, 0, 4).forEach(function (v) {
       var y = yTmat(v);
       svg.appendChild(el('line', { x1: kiriPlot, x2: kananPlot, y1: y.toFixed(1), y2: y.toFixed(1), class: 'g-grid' }));
       svg.appendChild(el('text', { x: kiriPlot - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'g-label' }, fmtAngka.format(v)));
     });
     svg.appendChild(el('text', {
-      x: 14, y: (utamaAtas + tinggiUtama / 2).toFixed(1), 'text-anchor': 'middle', class: 'g-judul-sumbu',
-      transform: 'rotate(-90 14 ' + (utamaAtas + tinggiUtama / 2).toFixed(1) + ')'
+      x: 13, y: (utamaAtas + tinggiUtama / 2).toFixed(1), 'text-anchor': 'middle', class: 'g-judul-sumbu',
+      transform: 'rotate(-90 13 ' + (utamaAtas + tinggiUtama / 2).toFixed(1) + ')'
     }, 'TMAT (cm)'));
 
-    // sumbu kanan dalam: kelembaban tanah 0-100 %
+    // garis batas ambang KPN (-10 cm dangkal, -40 cm kering) di belakang kurva
+    var yDangkal = null;
+    var yKering = null;
+    if (series.tmat) {
+      yDangkal = yTmat(-10);
+      svg.appendChild(el('line', {
+        x1: kiriPlot, x2: kananPlot, y1: yDangkal.toFixed(1), y2: yDangkal.toFixed(1), class: 'g-batas-dangkal'
+      }));
+
+      if (tmatLo <= -40) {
+        yKering = yTmat(-40);
+        svg.appendChild(el('line', {
+          x1: kiriPlot, x2: kananPlot, y1: yKering.toFixed(1), y2: yKering.toFixed(1), class: 'g-batas-kering'
+        }));
+      }
+    }
+
+    // sumbu kanan dalam: kelembapan tanah 0-100%
     if (series.soil) {
       [0, 25, 50, 75, 100].forEach(function (v) {
         var y = ySoil(v);
         svg.appendChild(el('text', { x: kananPlot + (sempit ? 4 : 6), y: (y + 4).toFixed(1), class: 'g-label' }, String(v)));
       });
       svg.appendChild(el('text', {
-        x: kananPlot + (sempit ? 32 : 40), y: (utamaAtas + tinggiUtama / 2).toFixed(1),
+        x: kananPlot + (sempit ? 30 : 40), y: (utamaAtas + tinggiUtama / 2).toFixed(1),
         'text-anchor': 'middle', class: 'g-judul-sumbu',
-        transform: 'rotate(-90 ' + (kananPlot + (sempit ? 32 : 40)) + ' ' + (utamaAtas + tinggiUtama / 2).toFixed(1) + ')'
-      }, 'Kelembaban tanah (%)'));
+        transform: 'rotate(-90 ' + (kananPlot + (sempit ? 30 : 40)) + ' ' + (utamaAtas + tinggiUtama / 2).toFixed(1) + ')'
+      }, sempit ? 'Tanah (%)' : 'Kelembapan tanah (%)'));
     }
 
-    // sumbu kanan luar: curah hujan, dengan garis bantu putus warna lembut
+    // sumbu kanan luar: curah hujan (mm)
     if (series.rain) {
       ticks(0, hujanHi, 2).forEach(function (v) {
         var y = yHujan(v);
@@ -158,14 +205,14 @@
           x1: kiriPlot, x2: kananPlot, y1: y.toFixed(1), y2: y.toFixed(1), class: 'g-hujan-grid'
         }));
         svg.appendChild(el('text', {
-          x: kananPlot + (sempit ? 50 : 56), y: (y + 4).toFixed(1), class: 'g-label'
+          x: kananPlot + (sempit ? 46 : 58), y: (y + 4).toFixed(1), class: 'g-label'
         }, fmtAngka.format(v)));
       });
       svg.appendChild(el('text', {
-        x: kananPlot + (sempit ? 78 : 90), y: ((hujanAtas + hujanBawah) / 2).toFixed(1),
+        x: kananPlot + (sempit ? 74 : 92), y: ((hujanAtas + hujanBawah) / 2).toFixed(1),
         'text-anchor': 'middle', class: 'g-judul-sumbu',
-        transform: 'rotate(-90 ' + (kananPlot + (sempit ? 78 : 90)) + ' ' + ((hujanAtas + hujanBawah) / 2).toFixed(1) + ')'
-      }, 'Curah hujan (mm)'));
+        transform: 'rotate(-90 ' + (kananPlot + (sempit ? 74 : 92)) + ' ' + ((hujanAtas + hujanBawah) / 2).toFixed(1) + ')'
+      }, sempit ? 'Hujan (mm)' : 'Curah hujan (mm)'));
     } else {
       svg.appendChild(el('line', {
         x1: kiriPlot, x2: kananPlot, y1: utamaBawah.toFixed(1), y2: utamaBawah.toFixed(1), class: 'g-axis'
@@ -173,14 +220,13 @@
     }
 
     // sumbu waktu
-    var xTicks = plotW < 260 ? 3 : (W < 520 ? 4 : 6);
+    var xTicks = plotW < 260 ? 2 : (W < 520 ? 3 : 6);
+    var rentangLama = (t1 - t0) > 36 * 3600000;
     for (var i = 0; i <= xTicks; i += 1) {
       var t = t0 + (i / xTicks) * (t1 - t0);
       var x = xOf(t);
       svg.appendChild(el('line', { x1: x.toFixed(1), x2: x.toFixed(1), y1: atas, y2: bawah, class: 'g-grid' }));
-      var label = plotW < 320 && (t1 - t0) > 36 * 3600000
-        ? fmtTanggalPendek.format(new Date(t))
-        : (t1 - t0) > 36 * 3600000 ? fmtTanggal.format(new Date(t)) : fmtJam.format(new Date(t));
+      var label = rentangLama ? formatTanggal(t, plotW < 420) : formatJam(t);
       var anchor = i === 0 ? 'start' : i === xTicks ? 'end' : 'middle';
       svg.appendChild(el('text', { x: x.toFixed(1), y: H - 8, 'text-anchor': anchor, class: 'g-label' }, label));
     }
@@ -217,6 +263,20 @@
       });
     }
 
+    // label batas KPN di atas kurva agar halo putih terbaca utuh saat garis melintas
+    if (yDangkal !== null) {
+      svg.appendChild(el('text', {
+        x: kananPlot - 4, y: (yDangkal - 4).toFixed(1), 'text-anchor': 'end',
+        class: 'g-batas-teks g-batas-teks-dangkal'
+      }, sempit ? '-10 dangkal' : 'Batas dangkal -10 cm'));
+    }
+    if (yKering !== null) {
+      svg.appendChild(el('text', {
+        x: kananPlot - 4, y: (yKering - 4).toFixed(1), 'text-anchor': 'end',
+        class: 'g-batas-teks g-batas-teks-kering'
+      }, sempit ? '-40 kering' : 'Batas kering -40 cm'));
+    }
+
     var hit = el('rect', {
       x: kiriPlot, y: atas, width: plotW, height: plotH, fill: 'transparent', class: 'g-hit'
     });
@@ -231,12 +291,12 @@
 
     var info = document.getElementById('grafik-info');
     if (info) {
-      info.textContent = fmtLengkap.format(new Date(view.t0)) + ' – ' + fmtLengkap.format(new Date(view.t1))
-        + ' WIB' + (view.t0 === full.t0 && view.t1 === full.t1 ? ' · semua data' : ' · diperbesar');
+      info.textContent = formatLengkap(view.t0) + ' sampai ' + formatLengkap(view.t1)
+        + (view.t0 === full.t0 && view.t1 === full.t1 ? ' · seluruh rentang' : ' · diperbesar');
     }
   }
 
-  // ---- hover: garis bantu dan kotak nilai --------------------------------
+  // ---- hover dan sentuhan: garis bantu dan kotak nilai -------------------
 
   function indeksTerdekat(daftar, t) {
     var lo = 0, hi = daftar.length - 1;
@@ -256,13 +316,13 @@
       x1: x.toFixed(1), x2: x.toFixed(1), y1: geom.atas, y2: geom.bawah, class: 'g-silang'
     }));
     if (series.tmat && typeof r[1] === 'number') {
-      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.yTmat(r[1]).toFixed(1), r: 3, class: 'g-titik g-titik-tmat' }));
+      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.yTmat(r[1]).toFixed(1), r: 3.5, class: 'g-titik g-titik-tmat' }));
     }
     if (series.soil && typeof r[3] === 'number') {
-      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.ySoil(r[3]).toFixed(1), r: 3, class: 'g-titik g-titik-tanah' }));
+      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.ySoil(r[3]).toFixed(1), r: 3.5, class: 'g-titik g-titik-tanah' }));
     }
     if (series.rain && typeof r[2] === 'number') {
-      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.yHujan(r[2]).toFixed(1), r: 3, class: 'g-titik g-titik-hujan' }));
+      svg.appendChild(el('circle', { cx: x.toFixed(1), cy: geom.yHujan(r[2]).toFixed(1), r: 3.5, class: 'g-titik g-titik-hujan' }));
     }
     tampilTip(r, x);
   }
@@ -270,9 +330,9 @@
   function tampilTip(r, x) {
     var tip = document.getElementById('grafik-tip');
     if (!tip) return;
-    var baris = ['<b>' + fmtJam.format(new Date(r[0])) + ' WIB</b>'];
+    var baris = ['<b>' + formatJam(r[0]) + ' WIB</b>'];
     if (series.tmat) baris.push('TMAT: ' + (typeof r[1] === 'number' ? fmtAngka.format(r[1]) + ' cm' : '–'));
-    if (series.soil) baris.push('Kelembaban: ' + (typeof r[3] === 'number' ? fmtAngka.format(r[3]) + ' %' : '–'));
+    if (series.soil) baris.push('Kelembapan: ' + (typeof r[3] === 'number' ? fmtAngka.format(r[3]) + '%' : '–'));
     if (series.rain) baris.push('Hujan: ' + (typeof r[2] === 'number' ? fmtAngka.format(r[2]) + ' mm' : '–'));
     tip.innerHTML = baris.join('<br>');
     tip.hidden = false;
@@ -284,7 +344,7 @@
     if (kiri + lebarTip > kotakSvg.right - 6) kiri = kotakSvg.left + x - lebarTip - 14;
     if (kiri < kotakFig.left + 4) kiri = kotakFig.left + 4;
     tip.style.left = (kiri - kotakFig.left) + 'px';
-    tip.style.top = (kotakSvg.top - kotakFig.top + 30) + 'px';
+    tip.style.top = (kotakSvg.top - kotakFig.top + 28) + 'px';
   }
 
   function sembunyiHover() {
@@ -314,6 +374,17 @@
   svg.addEventListener('mouseleave', function () {
     if (hover) sembunyiHover();
   });
+
+  function sentuhTitik(e) {
+    if (!geom || !e.touches || !e.touches.length) return;
+    var t = keTitik(e.touches[0].clientX);
+    if (t == null) return;
+    hover = { t: t };
+    draw();
+  }
+
+  svg.addEventListener('touchstart', sentuhTitik, { passive: true });
+  svg.addEventListener('touchmove', sentuhTitik, { passive: true });
 
   // ---- zoom ---------------------------------------------------------------
 
@@ -401,30 +472,37 @@
 
   // ---- salin gambar -------------------------------------------------------
 
-  // token diambil dari CSS halaman supaya warna ekspor sama dengan tampilan
   function token(nama, cadangan) {
     var v = getComputedStyle(document.documentElement).getPropertyValue(nama).trim();
     return v || cadangan;
   }
 
   function gayaEkspor() {
-    var tmat = token('--seri-tmat', '#0E3552');
-    var tanah = token('--seri-tanah', '#7A4A0B');
-    var hujan = token('--seri-hujan', '#5E93BC');
-    var hujanGaris = token('--seri-hujan-garis', '#A9C6DA');
-    var redup = token('--muted', '#55605B');
-    var garis = token('--rule-soft', '#E8E3D8');
-    var sumbu = token('--rule', '#DAD4C7');
+    var tmat = token('--seri-tmat', '#18181B');
+    var tanah = token('--seri-tanah', '#A16207');
+    var hujan = token('--seri-hujan', '#3B82F6');
+    var hujanGaris = token('--seri-hujan-garis', '#DBEAFE');
+    var kering = token('--dry', '#9A3412');
+    var dangkal = token('--wet', '#1D4ED8');
+    var redup = token('--muted', '#71717A');
+    var garis = token('--line-soft', '#F4F4F5');
+    var sumbu = token('--line', '#E4E4E7');
+    var permukaan = token('--bg', '#FFFFFF');
     return ''
-      + 'text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:12px}'
+      + 'text{font-family:"Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px}'
       + '.g-grid{stroke:' + garis + ';stroke-width:1}'
       + '.g-axis{stroke:' + sumbu + ';stroke-width:1}'
       + '.g-hujan-grid{stroke:' + hujanGaris + ';stroke-width:1;stroke-dasharray:3 4}'
-      + '.g-label{fill:' + redup + '}'
-      + '.g-judul-sumbu{fill:' + redup + ';font-size:12px}'
-      + '.g-garis{fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}'
+      + '.g-batas-kering{stroke:' + kering + ';stroke-width:1;stroke-dasharray:4 3;opacity:.7}'
+      + '.g-batas-dangkal{stroke:' + dangkal + ';stroke-width:1;stroke-dasharray:4 3;opacity:.7}'
+      + '.g-batas-teks{font-size:12px;font-weight:600;paint-order:stroke;stroke:' + permukaan + ';stroke-width:3px;stroke-linejoin:round}'
+      + '.g-batas-teks-kering{fill:' + kering + '}'
+      + '.g-batas-teks-dangkal{fill:' + dangkal + '}'
+      + '.g-label{fill:' + redup + ';font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}'
+      + '.g-judul-sumbu{fill:' + redup + ';font-weight:500}'
+      + '.g-garis{fill:none;stroke-width:1.85;stroke-linejoin:round;stroke-linecap:round}'
       + '.g-tmat{stroke:' + tmat + '}'
-      + '.g-tanah{stroke:' + tanah + ';stroke-width:1.25;stroke-dasharray:4 2}'
+      + '.g-tanah{stroke:' + tanah + ';stroke-width:1.35;stroke-dasharray:5 3}'
       + '.g-batang{fill:' + hujan + '}'
       + '.g-silang,.g-titik,.g-pilih{display:none}';
   }
@@ -432,8 +510,6 @@
   function buatPng(cb) {
     var kotak = svg.getBoundingClientRect();
     var W = Math.round(kotak.width), H = Math.round(kotak.height);
-    // gambar hanya memuat nama alat, rentang tanggal, dan grafiknya;
-    // keterangan cara pakai tidak ikut
     var nama = ((document.getElementById('grafik-nama') || {}).textContent || '').trim();
     var rentang = ((document.getElementById('grafik-rentang') || {}).textContent || '').trim();
     var pad = 20, skala = 2;
@@ -444,15 +520,15 @@
     kanvas.height = (H + tinggiKepala + pad * 2) * skala;
     var ctx = kanvas.getContext('2d');
     ctx.scale(skala, skala);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = token('--bg', '#FFFFFF');
     ctx.fillRect(0, 0, W + pad * 2, H + tinggiKepala + pad * 2);
 
-    ctx.fillStyle = '#14201d';
-    ctx.font = '600 22px Georgia, "Times New Roman", serif';
-    ctx.fillText(nama, pad, pad + 24);
-    ctx.fillStyle = '#55605b';
-    ctx.font = '14px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
-    ctx.fillText(rentang, pad, pad + 46);
+    ctx.fillStyle = token('--ink', '#09090B');
+    ctx.font = '600 18px "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif';
+    ctx.fillText(nama, pad, pad + 20);
+    ctx.fillStyle = token('--muted', '#71717A');
+    ctx.font = '13px "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif';
+    ctx.fillText(rentang, pad, pad + 42);
 
     var klon = svg.cloneNode(true);
     klon.setAttribute('xmlns', NS);
@@ -492,20 +568,20 @@
 
   var salin = document.getElementById('grafik-salin');
   if (salin) salin.addEventListener('click', function () {
-    beriStatus('Menyiapkan gambar…');
+    beriStatus('Menyiapkan gambar...');
     buatPng(function (blob) {
       if (!blob) { beriStatus('Gagal membuat gambar.'); return; }
       var bisaSalin = window.isSecureContext && navigator.clipboard && window.ClipboardItem;
       if (bisaSalin) {
         navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function () {
-          beriStatus('Gambar disalin. Tempel di WhatsApp atau dokumen.');
+          beriStatus('Gambar tersalin. Tempel langsung di WhatsApp atau dokumen.');
         }).catch(function () {
           unduhPng(blob);
-          beriStatus('Browser menolak salin gambar, PNG diunduh.');
+          beriStatus('Salin gambar ditolak browser, file PNG langsung diunduh.');
         });
       } else {
         unduhPng(blob);
-        beriStatus('Browser tidak mengizinkan salin gambar di alamat http, PNG diunduh.');
+        beriStatus('Alamat HTTP tidak mendukung salin gambar otomatis, jadi file PNG langsung diunduh.');
       }
     });
   });

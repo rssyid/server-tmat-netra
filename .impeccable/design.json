@@ -1,208 +1,183 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-16T09:42:00+07:00",
-  "title": "Design System: Pantauan TMAT Netra360",
+  "generatedAt": "2026-12-24T14:10:00Z",
+  "title": "Design System: Arsip TMAT Netra360",
   "extensions": {
     "colorMeta": {
-      "peat-pine": {
-        "role": "primary",
-        "displayName": "Peat Pine (Email)",
-        "canonical": "#14332B",
-        "tonalRamp": ["#091814", "#0F2721", "#14332B", "#1F4F43", "#367364", "#669E8F", "#A6CFC3", "#D8ECE3"]
-      },
-      "signal-crimson": {
-        "role": "primary",
-        "displayName": "Signal Crimson (Email)",
-        "canonical": "#991B1B",
-        "tonalRamp": ["#450A0A", "#6B1616", "#7F1D1D", "#991B1B", "#DC2626", "#F87171", "#FECACA", "#FEF2F2"]
-      },
-      "amber-ochre": {
-        "role": "secondary",
-        "displayName": "Amber Ochre",
-        "canonical": "#B45309",
-        "tonalRamp": ["#451A03", "#78350F", "#92400E", "#B45309", "#D97706", "#F59E0B", "#FDE68A", "#FFFBEB"]
-      },
-      "canopy-green": {
-        "role": "secondary",
-        "displayName": "Canopy Green (Email)",
-        "canonical": "#14532D",
-        "tonalRamp": ["#052E16", "#14532D", "#166534", "#15803D", "#22C55E", "#86EFAC", "#A7F3D0", "#ECFDF5"]
-      },
-      "field-stone": {
+      "page-white": {
         "role": "neutral",
-        "displayName": "Field Stone (Email)",
-        "canonical": "#EFF2F0",
-        "tonalRamp": ["#111827", "#374151", "#4B5563", "#6B7280", "#9CA3AF", "#D1D9D4", "#EFF2F0", "#FFFFFF"]
+        "displayName": "Page White",
+        "canonical": "#FFFFFF"
       },
-      "web-river-teal": {
-        "role": "primary",
-        "displayName": "River Teal (Web)",
-        "canonical": "#0D4A45",
-        "tonalRamp": ["#062220", "#093632", "#0D4A45", "#14635C", "#258077", "#5BA69E", "#CBE5E1", "#E6F2F0"]
-      },
-      "web-hydro-blue": {
-        "role": "secondary",
-        "displayName": "Bathymetric Blue (Web)",
-        "canonical": "#165B8C",
-        "tonalRamp": ["#0B2E47", "#104368", "#165B8C", "#2174AE", "#4A95C7", "#9EC5DF", "#D3E7F5", "#EBF4FA"]
-      },
-      "web-crimson": {
-        "role": "primary",
-        "displayName": "Survey Crimson (Web)",
-        "canonical": "#B42318",
-        "tonalRamp": ["#4B0E0A", "#7A1811", "#912018", "#B42318", "#D93829", "#EE7D72", "#F5B8B4", "#FEF2F2"]
-      },
-      "web-canopy": {
-        "role": "secondary",
-        "displayName": "Canopy Green (Web)",
-        "canonical": "#166534",
-        "tonalRamp": ["#072914", "#0E4523", "#166534", "#1E8445", "#35A760", "#7CD19C", "#A7DFBE", "#ECFDF5"]
-      },
-      "web-canvas": {
+      "chrome-subtle": {
         "role": "neutral",
-        "displayName": "Limestone Ground (Web)",
-        "canonical": "#F6F7F4",
-        "tonalRamp": ["#132422", "#2B3D3A", "#435350", "#6B7E7A", "#99A8A2", "#C9D3CE", "#EDF1EE", "#F6F7F4"]
+        "displayName": "Chrome Subtle",
+        "canonical": "#FAFAFA"
+      },
+      "track-zinc": {
+        "role": "neutral",
+        "displayName": "Track Zinc",
+        "canonical": "#F4F4F5"
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#09090B"
+      },
+      "action-ink": {
+        "role": "primary",
+        "displayName": "Action Ink",
+        "canonical": "#18181B"
+      },
+      "fault-red": {
+        "role": "secondary",
+        "displayName": "Fault Red",
+        "canonical": "#B91C1C"
+      },
+      "caution-amber": {
+        "role": "secondary",
+        "displayName": "Caution Amber",
+        "canonical": "#B45309"
+      },
+      "ok-green-dot": {
+        "role": "secondary",
+        "displayName": "OK Green Dot",
+        "canonical": "#16A34A"
+      },
+      "dry-rust": {
+        "role": "secondary",
+        "displayName": "Dry Rust",
+        "canonical": "#9A3412"
+      },
+      "wet-blue": {
+        "role": "secondary",
+        "displayName": "Wet Blue",
+        "canonical": "#1D4ED8"
       }
     },
     "typographyMeta": {
-      "headline": { "displayName": "Email Headline", "purpose": "Judul kepala laporan email harian pada pita hijau pinus." },
-      "duration-metric": { "displayName": "Email Duration Metric", "purpose": "Angka durasi berhenti paling menonjol pada setiap blok bermasalah." },
-      "title": { "displayName": "Email Title", "purpose": "Judul bagian dan identitas lokasi blok prioritas email." },
-      "body": { "displayName": "Email Body", "purpose": "Kalimat pengantar polos, ringkasan, dan panduan langkah error email." },
-      "telemetry": { "displayName": "Email Telemetry Mono", "purpose": "Nilai waktu terakhir kirim dan angka TMAT rata tabular di email." },
-      "label": { "displayName": "Email Label", "purpose": "Badge status dan sublabel wilayah di email." },
-      "web-display": { "displayName": "Web Display (Archivo)", "purpose": "Judul utama h1 halaman web dan kode lokasi blok (PT · Estate · Blok)." },
-      "web-body": { "displayName": "Web Body (Public Sans)", "purpose": "Teks antarmuka utama, navigasi, filter, tabel, dan narasi analisis web." },
-      "web-telemetry": { "displayName": "Web Telemetry (Azeret Mono)", "purpose": "Angka telemetri TMAT, hujan, kelembaban, IMEI, koordinat, dan jam WIB." }
+      "topbar-title": {
+        "displayName": "Topbar Title",
+        "purpose": "Breadcrumb and topbar page title."
+      },
+      "section-heading": {
+        "displayName": "Section Heading",
+        "purpose": "Section heading beside inline count."
+      },
+      "metric-figure": {
+        "displayName": "Metric Figure",
+        "purpose": "Tabular highlight metrics on station detail."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Operational prose and dense row text."
+      },
+      "telemetry": {
+        "displayName": "Telemetry",
+        "purpose": "Tabular timestamps, IMEI, and hourly readings."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Filter labels, legend items, and headers."
+      }
     },
     "shadows": [
       {
-        "name": "button-active-inset",
-        "value": "inset 0 2px 4px rgba(0, 0, 0, 0.25)",
-        "purpose": "Umpan balik tekan non-warna pada tombol email saat status :active."
+        "name": "seg-active",
+        "value": "0 1px 2px rgba(9, 9, 11, 0.08)",
+        "purpose": "Active item inside segmented control track."
       },
       {
-        "name": "overlay",
-        "value": "0 4px 16px rgba(19, 36, 34, 0.14)",
-        "purpose": "Elevasi tipis satu tingkat khusus komponen mengambang web: CompareDock, popover Pindah stasiun, dan tooltip grafik/peta."
+        "name": "tooltip-float",
+        "value": "0 6px 18px rgba(9, 9, 11, 0.18)",
+        "purpose": "Interactive SVG chart tooltip."
       }
     ],
     "motion": [
       {
-        "name": "static-email",
-        "value": "none",
-        "purpose": "Email HTML operasional bersifat statis tanpa animasi."
-      },
-      {
-        "name": "web-state-transition",
-        "value": "150ms ease",
-        "purpose": "Transisi status cepat untuk hover, focus, border kontrol, dan pergantian tab di web (dimatikan di bawah prefers-reduced-motion)."
+        "name": "control-hover",
+        "value": "120ms ease",
+        "purpose": "Calm hover state transitions; disabled under prefers-reduced-motion."
       }
     ],
     "breakpoints": [
-      { "name": "email-mobile", "value": "600px" },
-      { "name": "sm", "value": "640px" },
-      { "name": "md", "value": "768px" },
-      { "name": "lg", "value": "1024px" },
-      { "name": "xl", "value": "1280px" }
+      {
+        "name": "mobile-ledger",
+        "value": "900px"
+      }
     ]
   },
   "components": [
     {
-      "name": "Alert Action Button (Email)",
+      "name": "Dark Primary Action Button",
       "kind": "button",
-      "refersTo": "button-alert",
-      "description": "Tombol satu ketukan (min-height 44px) pada alat bermasalah di email untuk membuka halaman baterai dan sinyal di Netra360.",
-      "html": "<a href=\"#\" class=\"ds-btn-alert\">Cek baterai dan sinyal</a>",
-      "css": ".ds-btn-alert { display: inline-block; min-height: 44px; padding: 11px 16px; background: #991B1B; color: #FFFFFF; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 14px; font-weight: 700; line-height: 22px; text-decoration: none; cursor: pointer; } .ds-btn-alert:hover { background: #7F1D1D; text-decoration: underline; } .ds-btn-alert:active { background: #6B1616; box-shadow: inset 0 2px 4px rgba(0,0,0,0.25); } .ds-btn-alert:focus-visible { outline: 3px solid #14332B; outline-offset: 2px; }"
+      "refersTo": "button-dark",
+      "description": "Single dark zinc button per section for primary actions (Salin teks WhatsApp, Terapkan, Salin gambar).",
+      "html": "<button class=\"ds-btn-dark\" type=\"button\">Salin teks WhatsApp</button>",
+      "css": ".ds-btn-dark{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 11px;border:1px solid #18181B;border-radius:6px;background:#18181B;color:#FFFFFF;font:500 12.5px/1.2 'Mona Sans',system-ui,sans-serif;cursor:pointer}.ds-btn-dark:hover{background:#27272A}.ds-btn-dark:focus-visible{outline:2px solid #09090B;outline-offset:2px}"
     },
     {
-      "name": "Primary Button (Web)",
+      "name": "Neutral Bordered Button",
       "kind": "button",
-      "refersTo": "web-button-primary",
-      "description": "Tombol aksi utama aplikasi web Peta Kontur Agronomi berlatar River Teal (#0D4A45) dengan tinggi sentuh 44px.",
-      "html": "<button type=\"button\" class=\"ds-web-btn-primary\">Lihat detail</button>",
-      "css": ".ds-web-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 14px; background: #0D4A45; color: #FFFFFF; border: 1px solid #0D4A45; border-radius: 4px; font-family: 'Public Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease; } .ds-web-btn-primary:hover { background: #093632; } .ds-web-btn-primary:focus-visible { outline: 2px solid #0D4A45; outline-offset: 2px; }"
+      "refersTo": "button-neutral",
+      "description": "Calm neutral button for secondary actions like Unduh Excel and filter toggle.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Unduh Excel</a>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 11px;border:1px solid #D4D4D8;border-radius:6px;background:#FFFFFF;color:#09090B;font:500 12.5px/1.2 'Mona Sans',system-ui,sans-serif;text-decoration:none}.ds-btn:hover{background:#F4F4F5;border-color:#A1A1AA}"
     },
     {
-      "name": "Secondary Button (Web)",
-      "kind": "button",
-      "refersTo": "web-button-secondary",
-      "description": "Tombol sekunder web berlatar putih dengan garis tepi kontras terukur (#6B7E7A) dan tinggi sentuh 44px.",
-      "html": "<button type=\"button\" class=\"ds-web-btn-secondary\">+ Bandingkan</button>",
-      "css": ".ds-web-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 14px; background: #FFFFFF; color: #132422; border: 1px solid #6B7E7A; border-radius: 4px; font-family: 'Public Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-web-btn-secondary:hover { background: #EDF1EE; border-color: #0D4A45; } .ds-web-btn-secondary:focus-visible { outline: 2px solid #0D4A45; outline-offset: 2px; }"
-    },
-    {
-      "name": "Workspace Tab Trigger (Web)",
-      "kind": "nav",
-      "refersTo": "web-tab-active",
-      "description": "Tab ruang kerja web untuk beralih antara Daftar perangkat, Peta sebaran, dan Rekap PT.",
-      "html": "<button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"ds-web-tab-active\">Daftar perangkat (57)</button>",
-      "css": ".ds-web-tab-active { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; background: #0D4A45; color: #FFFFFF; border: 1px solid #0D4A45; border-radius: 4px; font-family: 'Public Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; } .ds-web-tab-active:focus-visible { outline: 2px solid #0D4A45; outline-offset: 2px; }"
-    },
-    {
-      "name": "TmatDepthScale (Web Signature)",
+      "name": "Fault Tag",
       "kind": "custom",
-      "description": "Penggaris skala kedalaman TMAT horizontal terkalibrasi (-60 cm sampai 0 cm) dengan marka batas PP 57/2016 di -40 cm (33,33%) dan -10 cm (83,33%).",
-      "html": "<div class=\"ds-tmat-scale\"><div class=\"ds-tmat-track\"><div class=\"ds-tmat-dry\"></div><div class=\"ds-tmat-ideal\"></div><div class=\"ds-tmat-wet\"></div><div class=\"ds-tmat-pin\"></div></div><div class=\"ds-tmat-labels\"><span>-60 cm</span><span class=\"ds-tmat-l40\">-40 cm</span><span class=\"ds-tmat-l10\">-10 cm</span><span>0 cm</span></div></div>",
-      "css": ".ds-tmat-scale { width: 100%; font-family: 'Azeret Mono Variable', monospace; } .ds-tmat-track { position: relative; height: 14px; border: 1px solid #6B7E7A; border-radius: 3px; overflow: hidden; background: #FFFFFF; } .ds-tmat-dry { position: absolute; inset: 0 auto 0 0; width: 33.3333%; background: #FDE8E8; border-right: 1px solid rgba(180,35,24,0.65); } .ds-tmat-ideal { position: absolute; inset: 0 auto 0 33.3333%; width: 50%; background: #E4F5EC; border-right: 1px solid rgba(22,91,140,0.65); } .ds-tmat-wet { position: absolute; inset: 0 0 0 auto; width: 16.6667%; background: #E3EFF8; } .ds-tmat-pin { position: absolute; top: 0; bottom: 0; left: 39%; width: 8px; transform: translateX(-50%); background: #166534; border-radius: 1px; } .ds-tmat-labels { position: relative; margin-top: 6px; height: 16px; font-size: 11px; color: #435350; } .ds-tmat-labels span { position: absolute; } .ds-tmat-labels span:first-child { left: 0; } .ds-tmat-l40 { left: 33.3333%; transform: translateX(-50%); color: #912018; } .ds-tmat-l10 { left: 83.3333%; transform: translateX(-50%); color: #165B8C; } .ds-tmat-labels span:last-child { right: 0; }"
+      "refersTo": "tag-fault",
+      "description": "Compact tinted tag reserved strictly for actual delivery, battery, or signal faults.",
+      "html": "<span class=\"ds-tag-fault\">Tidak kirim 2 hari</span>",
+      "css": ".ds-tag-fault{display:inline-flex;align-items:center;padding:1px 7px;border-radius:4px;font:600 11.5px/1.4 'Mona Sans',system-ui,sans-serif;background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA}"
     },
     {
-      "name": "Status Badge Tidak Kirim (Email)",
-      "kind": "chip",
-      "refersTo": "badge-offline",
-      "description": "Label status teks kontras tinggi untuk sensor yang berhenti mengirim lebih dari 24 jam.",
-      "html": "<span class=\"ds-badge-offline\">Tidak kirim</span>",
-      "css": ".ds-badge-offline { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #FEE2E2; color: #991B1B; border: 1px solid #991B1B; font-family: -apple-system, BlinkMacSystemFont, Roboto, 'Segoe UI', Arial, sans-serif; font-size: 12px; font-weight: 700; line-height: 1.4; }"
+      "name": "Mobile 24-Hour Zone Ribbon",
+      "kind": "custom",
+      "refersTo": "button-neutral",
+      "description": "Slim 6px 24-segment zone strip shown on mobile screens (<=900px) with accessible summary caption.",
+      "html": "<div class=\"ds-pita-24\"><span class=\"k\"></span><span class=\"i\"></span><span class=\"d\"></span></div>",
+      "css": ".ds-pita-24{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;height:6px;width:120px}.ds-pita-24 .k{background:#EA580C;border-radius:1px}.ds-pita-24 .i{background:#D4D4D8;border-radius:1px}.ds-pita-24 .d{background:#2563EB;border-radius:1px}"
     }
   ],
   "narrative": {
-    "northStar": "Panduan Lapangan Tropis (Email) & Peta Kontur Agronomi (Web)",
-    "overview": "Sistem desain ini mencakup dua permukaan resmi Pantauan TMAT Netra360: Laporan Email Harian (Panduan Lapangan Tropis) dan Aplikasi Web Operasional (Peta Kontur Agronomi). Keduanya berbagi disiplin Bahasa Indonesia polos EYD, mode terang siang hari kontras WCAG AA/AAA, dan prioritas piramida terbalik pada alat bermasalah.",
+    "northStar": "Utilitas Monokrom Presisi",
+    "overview": "Antarmuka web arsip TMAT per jam (serve.py dan assets/grafik.js) dibangun di atas satu bidang putih utuh (#FFFFFF) ala GitHub, Raycast, dan Notion. Tidak ada latar abu-abu penuh kartu bertumpuk, tidak ada 4 kotak KPI pastel, tidak ada tombol biru generik, dan tidak ada pil hijau di setiap baris sehat. Hierarki dibentuk oleh tipografi Mona Sans dan JetBrains Mono yang di-host lokal, garis sekat 1px presisi, dan prinsip normalitas tenang agar gangguan nyata langsung menonjol.",
     "keyCharacteristics": [
-      "Piramida terbalik mutlak: alat bermasalah selalu muncul paling atas sebelum ringkasan, peta, atau rekap per PT.",
-      "Kontras siang hari WCAG AA/AAA terukur pada seluruh pasangan teks dan batas kontrol non-teks (>= 3:1 untuk kontrol, 4,5:1 sampai 17,74:1 untuk teks).",
-      "Bahasa Indonesia polos EYD: sentence case, tanpa tanda pisah em dash, tanggal penuh, jam bertitik, desimal koma, dan seluruh angka wajib memakai digit numerik.",
-      "Satu sumber kebenaran filter di web: daftar perangkat, peta Leaflet, dan jumlah tab selalu merujuk pada hasil saringan URL yang sama."
+      "Satu bidang putih utuh tanpa kartu bersarang; pemisahan memakai garis 1px (#E4E4E7) dan ritme vertikal ketat.",
+      "Normalitas tenang: status sehat (Aktif, Normal, Baik) tampil sebagai teks netral dengan titik hijau 7px pada status utama, sedangkan merah dan amber hanya muncul untuk gangguan nyata.",
+      "Kontrol tenang: segmented control lintasan #F4F4F5 beritem aktif putih halus, tombol netral putih berbingkai tipis, dan tombol hitam arang (#18181B) khusus untuk satu aksi utama per bagian.",
+      "Nol kehilangan data di layar HP (<= 900px): matriks 24 jam beralih menjadi daftar datar bersekat 1px berisi status, TMAT terakhir, baterai, jaringan (ms), dan pita 24 ruas warna zona.",
+      "Bahasa Indonesia polos EYD: sentence case, tanpa tanda pisah em dash, tanggal penuh (24 Desember 2026), jam bertitik (16.00 WIB), desimal koma (-36,6 cm), dan ejaan baku kelembapan."
     ],
     "rules": [
       {
-        "name": "The Hue-Tinted Secondary Rule",
-        "body": "Teks sekunder di atas pita berwarna (kepala hijau pinus/sungai, pita merah `Tidak kirim`, pita kuning `Terlambat`, pita hijau `Aktif`) wajib mengambil rona warna permukaan tersebut, bukan abu-abu netral.",
+        "name": "The Quiet Normality Rule",
+        "body": "Baris dan sel yang sehat (Aktif, Normal, Baik) tidak boleh memakai kotak pil berwarna; hanya gangguan nyata yang mendapat warna merah atau amber agar mata langsung menangkap anomali di tengah 57 stasiun.",
         "section": "colors"
       },
       {
-        "name": "The Earned Crimson Rule",
-        "body": "Warna merah hanya boleh muncul pada alat berstatus `Tidak kirim`, zona `Kering`, angka masalahnya, pesan error, dan tombol aksinya; tidak pernah dipakai sebagai hiasan.",
+        "name": "The Frameless White Sheet Rule",
+        "body": "Tidak ada kartu putih di atas latar abu-abu dan tidak ada kotak bersarang di dalam kotak; seluruh seksi mengalir di atas bidang #FFFFFF dengan garis pemisah 1px.",
         "section": "colors"
-      },
-      {
-        "name": "The Sentence Case EYD Rule",
-        "body": "Seluruh judul, subjudul, label tabel, tombol, dan perubahan status ditulis dalam sentence case (kapital hanya di awal kalimat dan nama diri seperti PT, WIB, Netra360, TMAT, GPS) tanpa tanda pisah em dash (`—`).",
-        "section": "typography"
-      },
-      {
-        "name": "The Numeric Digits Rule",
-        "body": "Seluruh jumlah alat, durasi, pengukuran, persentase, dan hasil analisis AI wajib memakai digit numerik (`2 alat`, `57 stasiun`, `7 hari`, `-36,6 cm`), tidak pernah dieja menjadi kata bilangan.",
-        "section": "typography"
-      },
-      {
-        "name": "The Flat Ledger Rule",
-        "body": "Lembar email dan panel data web tidak memakai drop shadow berat, kartu bersarang, atau garis tepi satu sisi; hierarki dibentuk oleh pita warna semantik, ketebalan garis horizontal, dan skala ukuran teks.",
-        "section": "elevation"
       }
     ],
     "dos": [
-      "Do tempatkan pita alat bermasalah langsung di bawah kepala laporan/halaman agar terlihat di layar pertama ponsel (390x844) dan desktop (1440x900).",
-      "Do sinkronkan filter global web ke URL query params agar Daftar Perangkat, Peta Sebaran, dan navigasi kembali dari Detail Perangkat tetap konsisten.",
-      "Do gunakan Bahasa Indonesia polos EYD: tanggal penuh (16 Desember 2026), jam bertitik (07.00 WIB), desimal koma (-36,6 cm), dan angka selalu dalam digit numerik.",
-      "Do pastikan seluruh target sentuh minimal 44px, nol overflow horizontal di 390px, dan semua elemen interaktif dapat dioperasikan lewat keyboard (Tab, ArrowLeft/ArrowRight, Enter/Space, Escape)."
+      "Do jaga seluruh halaman di satu bidang putih #FFFFFF dengan garis tipis 1px dan kepadatan operasional tinggi.",
+      "Do tampilkan status sehat secara tenang dan simpan warna merah/amber hanya untuk gangguan nyata.",
+      "Do pertahankan keterbacaan jaringan (ms), baterai (%), dan pita 24 jam di HP <= 900px tanpa kotak bersarang.",
+      "Do gunakan Bahasa Indonesia polos EYD: sentence case, tanggal penuh, jam bertitik WIB, desimal koma, dan ejaan baku kelembapan."
     ],
     "donts": [
-      "Don't gunakan tanda pisah em dash, emoji dekoratif, label eyebrow/kicker di atas judul, bayangan offset keras, atau garis warna satu sisi di tepi kartu.",
-      "Don't tampilkan 4 kartu KPI seragam di atas bagian alat bermasalah atau membiarkan pemilih 57 alat di /bandingkan tetap terbuka menutupi grafik ketika 2+ alat sudah terpilih.",
-      "Don't gunakan teks abu-abu dingin (#4B5563 / #E5E7EB) di atas pita berwarna merah, kuning, atau hijau, dan jangan bungkus angka atau label yang dapat meluber di layar sempit 390px."
+      "Don't bungkus setiap seksi dalam kotak putih di atas latar abu-abu atau menaruh 4 kotak KPI pastel di atas halaman.",
+      "Don't gunakan tombol biru generik di semua aksi atau menaruh lencana hijau pastel di setiap baris sehat.",
+      "Don't gunakan tanda pisah em dash, singkatan s/d, istilah campur Inggris-Indonesia, atau panah Unicode pengganti ikon SVG."
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "58bd5bae327ff48f02147bf1b3271cc0f76fdf2481b07c8c5275c9c99a80bd71"
   }
 }

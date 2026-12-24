@@ -49,10 +49,10 @@ SCRIPT_WA = """<script>
     var ok=false;
     try{ ok=document.execCommand('copy'); }catch(e){ ok=false; }
     if(ok){
-      status.textContent='Tersalin. Tempel di WhatsApp.';
+      status.textContent='Teks tersalin. Tempel langsung di WhatsApp.';
       cadangan.hidden=true;
     }else{
-      status.textContent='Browser menolak salin otomatis. Salin manual dari kotak di bawah.';
+      status.textContent='Salin otomatis ditolak browser. Salin teks dari kotak di bawah.';
       cadangan.hidden=false; cadangan.open=true;
     }
   }
@@ -61,182 +61,336 @@ SCRIPT_WA = """<script>
 })();
 </script>"""
 
+IKON_SALIN = (
+    '<svg class="ikon" viewBox="0 0 16 16" aria-hidden="true">'
+    '<rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/>'
+    '<path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>'
+    "</svg>"
+)
+IKON_UNDUH = (
+    '<svg class="ikon" viewBox="0 0 16 16" aria-hidden="true">'
+    '<path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 12.5h11"/>'
+    "</svg>"
+)
+IKON_KEMBALI = (
+    '<svg class="ikon" viewBox="0 0 16 16" aria-hidden="true">'
+    '<path d="M13 8H3.5m0 0 4-4M3.5 8l4 4"/>'
+    "</svg>"
+)
+IKON_LUAR = (
+    '<svg class="ikon" viewBox="0 0 16 16" aria-hidden="true">'
+    '<path d="M9.5 2.5h4v4m0-4L7.5 8.5M12.5 9.5V12A1.5 1.5 0 0 1 11 13.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5h2.5"/>'
+    "</svg>"
+)
+IKON_NAIK = (
+    '<svg class="ikon-kecil" viewBox="0 0 12 12" aria-hidden="true">'
+    '<path d="M6 9.5v-7m0 0L3 5.5m3-3 3 3"/>'
+    "</svg>"
+)
+IKON_TURUN = (
+    '<svg class="ikon-kecil" viewBox="0 0 12 12" aria-hidden="true">'
+    '<path d="M6 2.5v7m0 0-3-3m3 3 3-3"/>'
+    "</svg>"
+)
+
 FONTS = """
-@font-face{font-family:"Newsreader";font-style:normal;font-weight:400 700;
-font-display:swap;src:url("/assets/fonts/newsreader-latin.woff2") format("woff2");
-unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:"Newsreader";font-style:normal;font-weight:400 700;
-font-display:swap;src:url("/assets/fonts/newsreader-latin-ext.woff2") format("woff2");
-unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Mona Sans";font-style:normal;font-weight:200 900;font-display:swap;
+src:url("/assets/fonts/mona-sans-var.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;
+src:url("/assets/fonts/jetbrains-mono-400.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:600;font-display:swap;
+src:url("/assets/fonts/jetbrains-mono-600.woff2") format("woff2")}
 """
 
 CSS = """
-:root{--paper:#F7F5EF;--surface:#FFF;--ink:#14201D;--muted:#55605B;--rule:#DAD4C7;
---rule-soft:#E8E3D8;--teal:#0D4A45;--crimson:#A32217;--crimson-wash:#FAEDEB;
---amber:#8A5A0B;--amber-wash:#FBF2E2;--canopy:#17572F;--canopy-wash:#EAF3EC;
---dangkal-bg:#EAF2F8;--dangkal-ink:#15597F;--kering-bg:#FBF1E0;--kering-ink:#7A4A0B;
---seri-tmat:#0E3552;--seri-hujan:#5E93BC;--seri-tanah:#7A4A0B;--seri-hujan-garis:#A9C6DA;
---serif:"Newsreader",Georgia,"Times New Roman",serif;
---sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+:root{
+--bg:#FFFFFF;--bg-subtle:#FAFAFA;--bg-hover:#F4F4F5;--bg-track:#F4F4F5;
+--ink:#09090B;--ink-2:#3F3F46;--muted:#71717A;
+--line:#E4E4E7;--line-strong:#D4D4D8;--line-soft:#F4F4F5;
+--btn-dark:#18181B;--btn-dark-hover:#27272A;
+--red:#B91C1C;--red-dot:#DC2626;--red-bg:#FEF2F2;--red-line:#FECACA;
+--amber:#B45309;--amber-dot:#D97706;--amber-bg:#FFFBEB;--amber-line:#FDE68A;
+--green:#15803D;--green-dot:#16A34A;--green-bg:#F0FDF4;--green-line:#BBF7D0;
+--dry:#9A3412;--dry-bg:#FFF4ED;--dry-bar:#EA580C;
+--wet:#1D4ED8;--wet-bg:#EFF6FF;--wet-bar:#2563EB;
+--ideal-bar:#D4D4D8;--kosong-bar:#F4F4F5;
+--seri-tmat:#18181B;--seri-hujan:#3B82F6;--seri-tanah:#A16207;--seri-hujan-garis:#DBEAFE;
+--sans:"Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--r:6px;--r-sm:4px}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--sans);
-font-variant-numeric:tabular-nums}
-::selection{background:var(--teal);color:#fff}
-a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--rule)}
-a:hover{border-bottom-color:var(--ink)}
-a:focus-visible,select:focus-visible{outline:2px solid var(--teal);outline-offset:3px;
-border-radius:4px}
-.wrap{max-width:1280px;margin:0 auto;padding:0 28px}
-.masthead{padding:34px 0 18px;border-bottom:2px solid var(--ink)}
-h1{font-family:var(--serif);font-weight:700;font-size:clamp(30px,4.2vw,46px);
-line-height:1.06;letter-spacing:-0.02em;margin:0 0 10px}
-p.dateline{margin:0;color:var(--muted);font-size:14px;max-width:74ch}
-.ringkas{font-family:var(--serif);font-size:clamp(18px,2.2vw,24px);line-height:1.4;
-margin:0;padding:26px 0 24px;border-bottom:1px solid var(--rule);max-width:70ch}
-.ringkas strong{font-weight:700}
-.ringkas .warn{color:var(--crimson)}
-.filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:16px 0;
-border-bottom:1px solid var(--rule)}
-.filter .label{color:var(--muted);font-size:12px;letter-spacing:.03em}
-.chip{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;
-border:1px solid var(--rule);border-radius:4px;background:var(--surface);
-font-size:14px}
-.chip:hover{border-color:var(--ink)}
-.chip[aria-current=page]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-select{min-height:44px;padding:0 10px;font:inherit;font-size:14px;color:var(--ink);
-border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
-section{padding:34px 0 10px;border-bottom:1px solid var(--rule)}
-section h2{font-family:var(--serif);font-weight:700;font-size:24px;letter-spacing:-0.01em;
-margin:0 0 6px;line-height:1.2}
-section h2 + h2,section .sorot + h2{margin-top:34px}
-section p.note{margin:0 0 16px;color:var(--muted);font-size:14px;max-width:74ch}
-.senarai{list-style:none;margin:18px 0 8px;padding:0}
-.senarai li{padding:16px 0;border-top:1px solid var(--rule-soft)}
-.senarai li:first-child{border-top:1px solid var(--rule)}
-.senarai .nl{font-family:var(--serif);font-size:20px;font-weight:700;letter-spacing:-0.01em;
-border:0}
-.senarai .nl:hover{color:var(--teal)}
-.senarai .baris1{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px}
-.senarai .ket{margin:6px 0 0;color:var(--muted);font-size:14px}
-.senarai .ket time{color:var(--ink)}
-.lencana{display:inline-block;padding:2px 9px;border-radius:4px;font-size:12px;
-font-weight:700;white-space:nowrap;border:1px solid transparent}
-.s-aktif{background:var(--canopy-wash);color:var(--canopy)}
-.s-lambat{background:var(--amber-wash);color:var(--amber)}
-.s-tidak{background:var(--crimson-wash);color:var(--crimson)}
-.aman{font-family:var(--serif);font-size:20px;margin:18px 0 8px;color:var(--canopy)}
-.ruler{display:flex;height:38px;border:1px solid var(--rule);border-radius:4px;
-overflow:hidden;margin:0 0 16px;max-width:560px;background:var(--surface)}
-.ruler span{display:flex;align-items:center;justify-content:center;text-align:center;
-padding:0 6px;font-size:12px;line-height:1.25}
-.ruler .k{flex:32;background:var(--kering-bg);color:var(--kering-ink)}
-.ruler .i{flex:48;color:var(--muted);border-left:1px solid var(--rule);
-border-right:1px solid var(--rule)}
-.ruler .d{flex:20;background:var(--dangkal-bg);color:var(--dangkal-ink)}
-.scroll{overflow:auto;max-height:calc(100vh - 80px);border-top:1px solid var(--ink);
-border-bottom:1px solid var(--ink);background:var(--surface)}
+html{-webkit-text-size-adjust:100%;scrollbar-color:var(--line-strong) var(--bg-subtle)}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);
+font-variant-numeric:tabular-nums;caret-color:var(--ink);-webkit-font-smoothing:antialiased}
+::selection{background:#E4E4E7;color:var(--ink)}
+a{color:var(--ink);text-decoration:none;text-underline-offset:3px}
+a:hover{text-decoration:underline}
+a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{
+outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm)}
+.ikon{width:14px;height:14px;flex:0 0 14px;fill:none;stroke:currentColor;stroke-width:1.75;
+stroke-linecap:round;stroke-linejoin:round}
+.ikon-kecil{width:11px;height:11px;vertical-align:-1px;margin-left:3px;fill:none;stroke:currentColor;
+stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 7px}
+.dot-ok{background:var(--green-dot)}
+.dot-amber{background:var(--amber-dot)}
+.dot-red{background:var(--red-dot)}
+.dot-dry{background:var(--dry-bar)}
+.dot-wet{background:var(--wet-bar)}
+.wrap{max-width:1360px;margin:0 auto;padding:0 24px}
+.topbar{background:var(--bg-subtle);border-bottom:1px solid var(--line);padding:11px 0}
+.topbar-inner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.crumb{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.crumb a{color:var(--muted);font-size:14px;font-weight:500}
+.crumb a:hover{color:var(--ink);text-decoration:none}
+.crumb .sep{color:var(--line-strong);font-size:14px;user-select:none}
+.topbar h1{font-size:15px;font-weight:600;line-height:1.3;letter-spacing:-0.015em;margin:0;color:var(--ink)}
+.topbar .dateline{margin:0;color:var(--muted);font-size:12px;line-height:1.4}
+.topbar .dateline .angka{font-family:var(--mono);color:var(--ink-2)}
+main.wrap{padding-top:16px;padding-bottom:44px}
+.status-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+gap:8px 16px;padding:0 0 12px;border-bottom:1px solid var(--line)}
+.stat-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px;color:var(--ink-2)}
+.stat-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink-2);text-decoration:none}
+a.stat-item:hover{color:var(--ink);text-decoration:underline}
+.stat-item b{font-family:var(--mono);font-weight:600;color:var(--ink)}
+.stat-item.is-kritis b,.stat-item.is-kritis{color:var(--red)}
+.stat-item.is-kering b{color:var(--dry)}
+.stat-item.is-hujan b{color:var(--wet)}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 0;
+border-bottom:1px solid var(--line);margin:0 0 22px}
+.toolbar .label{color:var(--muted);font-size:12px;font-weight:500}
+.toolbar .kanan{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.grup-chip{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.seg{display:inline-flex;align-items:center;background:var(--bg-track);padding:3px;border-radius:var(--r);
+gap:2px}
+.seg a{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:0 10px;
+border-radius:var(--r-sm);font-size:12.5px;font-weight:500;color:var(--ink-2);text-decoration:none;
+transition:background-color 120ms ease,color 120ms ease}
+.seg a:hover{color:var(--ink);text-decoration:none}
+.seg a[aria-current=page]{background:var(--bg);color:var(--ink);font-weight:600;
+box-shadow:0 1px 2px rgba(9,9,11,.08)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;
+padding:0 11px;border:1px solid var(--line-strong);border-radius:var(--r);background:var(--bg);
+color:var(--ink);font:500 12.5px/1.2 var(--sans);cursor:pointer;text-decoration:none;
+transition:background-color 120ms ease,border-color 120ms ease}
+.btn:hover{background:var(--bg-hover);border-color:#A1A1AA;text-decoration:none}
+.btn[aria-current=page]{background:var(--btn-dark);color:#FFFFFF;border-color:var(--btn-dark)}
+.btn[aria-current=page]:hover{background:var(--btn-dark-hover);border-color:var(--btn-dark-hover)}
+.btn-dark{background:var(--btn-dark);color:#FFFFFF;border-color:var(--btn-dark);font-weight:500}
+.btn-dark:hover{background:var(--btn-dark-hover);border-color:var(--btn-dark-hover);color:#FFFFFF}
+.btn-ghost{border-color:transparent;background:transparent;color:var(--muted);padding:0 8px}
+.btn-ghost:hover{background:var(--bg-hover);border-color:transparent;color:var(--ink)}
+.btn-kecil{min-height:30px;padding:0 9px;font-size:12px}
+select,.tanggal{min-height:34px;padding:0 10px;font:500 12.5px/1.2 var(--sans);color:var(--ink);
+border:1px solid var(--line-strong);border-radius:var(--r);background:var(--bg);cursor:pointer}
+select:hover,.tanggal:hover{border-color:#A1A1AA}
+.seksi{margin:0 0 28px}
+.kepala-bagian{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+gap:8px 16px;margin:0 0 6px}
+.seksi-judul{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.seksi h2{font-size:15px;font-weight:600;letter-spacing:-0.015em;line-height:1.3;margin:0;color:var(--ink)}
+.cnt{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;
+padding:0 6px;border-radius:999px;background:var(--bg-track);color:var(--ink-2);
+font-family:var(--mono);font-size:11.5px;font-weight:600}
+.cnt.is-kritis{background:var(--red-bg);color:var(--red)}
+p.note{margin:0 0 12px;color:var(--muted);font-size:12.5px;max-width:74ch;line-height:1.5}
+.isu-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.isu-list li{padding:9px 4px;border-bottom:1px solid var(--line-soft);display:flex;flex-wrap:wrap;
+align-items:center;justify-content:space-between;gap:6px 14px;transition:background-color 120ms ease}
+.isu-list li:last-child{border-bottom:0}
+.isu-list li:hover{background:var(--bg-subtle)}
+.isu-utama{min-width:0;flex:1 1 360px}
+.isu-baris1{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.isu-nama{font-size:13.5px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;
+gap:7px;text-decoration:none}
+.isu-nama:hover{text-decoration:underline}
+.isu-ket{margin:2px 0 0 14px;color:var(--muted);font-size:12px;line-height:1.45}
+.isu-ket time,.isu-ket .angka{color:var(--ink-2);font-family:var(--mono);font-size:11.5px}
+.isu-link{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;
+color:var(--muted);padding:4px 6px;border-radius:var(--r-sm)}
+.isu-link:hover{color:var(--ink);background:var(--bg-hover);text-decoration:none}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:var(--r-sm);
+font-size:11.5px;font-weight:600;line-height:1.4;white-space:nowrap;border:1px solid transparent}
+.s-tidak{background:var(--red-bg);color:var(--red);border-color:var(--red-line)}
+.s-lambat{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-line)}
+.s-aktif{background:var(--green-bg);color:var(--green);border-color:var(--green-line)}
+.st-tenang{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+.val-tenang{font-family:var(--mono);font-size:12px;font-weight:500;color:var(--ink)}
+.aman-bar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line);
+border-bottom:1px solid var(--line);background:var(--bg-subtle);color:var(--ink-2);font-size:13px;font-weight:500}
+.salin-teks,.sr-only{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0}
+.teks-wa{white-space:pre-wrap;background:var(--bg-subtle);border:1px solid var(--line);
+border-radius:var(--r);padding:12px;font:12.5px/1.45 var(--mono);margin:8px 0;
+max-height:280px;overflow:auto;color:var(--ink)}
+.leg-kpn{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:12px;color:var(--muted)}
+.leg-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;border:1px solid var(--line-strong)}
+.sw-dry{background:var(--dry-bg);border-color:#FDBA74}
+.sw-ideal{background:var(--bg);border-color:var(--line-strong)}
+.sw-wet{background:var(--wet-bg);border-color:#93C5FD}
+.scroll{overflow:auto;max-height:calc(100vh - 110px);border:1px solid var(--line);
+border-radius:var(--r);background:var(--bg)}
 table{border-collapse:collapse;width:100%}
-caption{text-align:left;padding:12px 10px;color:var(--muted);font-size:12px}
-th,td{padding:7px 6px;text-align:right;font-size:14px;white-space:nowrap;
-border-bottom:1px solid var(--rule-soft)}
-thead th{position:sticky;background:var(--surface);color:var(--muted);font-size:12px;
-font-weight:700;z-index:1;letter-spacing:.02em}
-thead tr:first-child th{top:0;border-bottom:1px solid var(--rule)}
-thead tr:nth-child(2) th{top:29px;border-bottom:1px solid var(--rule)}
-th.alat,td.alat{position:sticky;left:0;background:var(--surface);text-align:left;
-z-index:2;min-width:210px;border-right:1px solid var(--rule-soft)}
-thead th.alat{z-index:3}
-.alat a.nama{display:flex;align-items:center;min-height:44px;padding:2px 0;border:0;
-font-family:var(--serif);font-weight:700;font-size:18px;letter-spacing:-0.01em}
-.alat a.nama:hover{color:var(--teal)}
-.alat .lokasi{display:block;color:var(--muted);font-size:12px;margin-top:-2px}
-.alat .lokasi b{font-weight:700;color:var(--ink)}
+caption{text-align:left;padding:8px 12px;color:var(--muted);font-size:11.5px;
+background:var(--bg-subtle);border-bottom:1px solid var(--line)}
+th,td{padding:6px 6px;text-align:right;font-size:12.5px;white-space:nowrap;
+border-bottom:1px solid var(--line-soft)}
+thead th{position:sticky;background:var(--bg-subtle);color:var(--muted);font-size:11.5px;
+font-weight:600;z-index:1}
+thead tr:first-child th{top:0;border-bottom:1px solid var(--line)}
+thead tr:first-child th.jam{text-align:left;padding-left:8px;border-left:1px solid var(--line);color:var(--ink-2)}
+thead tr:nth-child(2) th{top:28px;border-bottom:1px solid var(--line);font-family:var(--mono);
+font-size:11px;font-weight:500;color:var(--muted)}
+thead tr:nth-child(2) th.hari-baru,td.hari-baru{border-left:1px solid var(--line)}
+th.alat,td.alat{position:sticky;left:0;background:var(--bg);text-align:left;
+z-index:2;min-width:210px;padding-left:12px;border-right:1px solid var(--line)}
+thead th.alat{z-index:3;background:var(--bg-subtle)}
+tbody tr:hover th.alat,tbody tr:hover td{background-color:var(--bg-subtle)}
+tbody tr:hover td.dangkal{background-color:#DBEAFE}
+tbody tr:hover td.kering{background-color:#FFEDD5}
+.alat a.nama{display:inline-flex;align-items:center;min-height:24px;color:var(--ink);
+font-weight:600;font-size:13px;text-decoration:none}
+.alat a.nama:hover{text-decoration:underline}
+.alat .lokasi{display:block;color:var(--muted);font-size:11px;line-height:1.3;margin-top:1px}
+.alat .lokasi b{font-weight:600;color:var(--ink-2)}
 th.status,td.status{text-align:left;min-width:104px;white-space:normal}
-th.akhir,td.akhir{min-width:76px}
-th.baterai,td.baterai{text-align:left;min-width:94px;white-space:normal}
-th.jaringan,td.jaringan{text-align:left;min-width:92px;white-space:normal}
-td.status .d,td.baterai .d,td.jaringan .d{display:block;color:var(--muted);font-size:12px}
-td.v{min-width:40px}
-td.jam,th.jam{padding-left:3px;padding-right:3px}
-td.dangkal{background:var(--dangkal-bg);color:var(--dangkal-ink)}
-td.kering{background:var(--kering-bg);color:var(--kering-ink)}
-td.kosong{color:var(--muted)}
-tr.grup th{background:var(--paper);text-align:left;font-size:12px;color:var(--muted);
-letter-spacing:.1em;border-bottom:1px solid var(--rule);position:static;padding-top:14px}
-.kepala-bagian{display:flex;flex-wrap:wrap;align-items:baseline;
-justify-content:space-between;gap:10px 16px}
-button.chip{font:inherit;cursor:pointer}
-.salin-teks{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
-.teks-wa{white-space:pre-wrap;background:var(--surface);border:1px solid var(--rule);
-border-radius:4px;padding:12px;font:inherit;font-size:14px;margin:10px 0;
-max-height:320px;overflow:auto}
-.kaki{padding:26px 0 56px;color:var(--muted);font-size:12px}
-.kaki p{margin:0 0 4px}
-.sorot{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:0;
-border-top:1px solid var(--ink);border-bottom:1px solid var(--rule);margin:22px 0 0}
-.sorot > div{padding:14px 16px 16px 0;border-right:1px solid var(--rule-soft)}
+th.akhir,td.akhir{min-width:68px;font-family:var(--mono);font-weight:600}
+th.baterai,td.baterai{text-align:left;min-width:86px;white-space:normal}
+th.jaringan,td.jaringan{text-align:left;min-width:88px;white-space:normal}
+td.status .d,td.baterai .d,td.jaringan .d{display:block;color:var(--muted);font-size:11px;
+font-family:var(--mono);margin-top:1px}
+td.v{min-width:40px;font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+td.jam,th.jam{padding-left:4px;padding-right:4px}
+td.dangkal{background:var(--wet-bg);color:var(--wet);font-weight:600}
+td.kering{background:var(--dry-bg);color:var(--dry);font-weight:600}
+td.kosong{color:#A1A1AA}
+tr.grup th{background:var(--bg-subtle);text-align:left;font-size:11px;font-weight:600;
+color:var(--muted);letter-spacing:.06em;border-bottom:1px solid var(--line);position:static;
+padding:6px 12px}
+.pita-sel{display:none}
+.pita-24{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;height:6px;
+margin-top:6px;width:100%}
+.pita-24 span{display:block;border-radius:1px;background:var(--kosong-bar)}
+.pita-24 span.kering{background:var(--dry-bar)}
+.pita-24 span.ideal{background:var(--ideal-bar)}
+.pita-24 span.dangkal{background:var(--wet-bar)}
+.pita-ket{display:block;font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.35}
+.sorot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);
+border-bottom:1px solid var(--line);margin:0 0 14px}
+.sorot > div{padding:12px 16px 12px 0;border-right:1px solid var(--line-soft);padding-left:16px}
+.sorot > div:first-child{padding-left:0}
 .sorot > div:last-child{border-right:0}
-.sorot dt{color:var(--muted);font-size:12px}
-.sorot dd{margin:2px 0 0;font-family:var(--serif);font-size:24px;font-weight:700;
-letter-spacing:-0.02em;line-height:1.12}
-.sorot dd small{display:block;font-family:var(--sans);font-size:12px;
-font-weight:400;color:var(--muted);letter-spacing:0;margin-top:2px}
-svg{width:100%;height:auto;display:block;margin:6px 0 0}
-.kosong-panel{font-family:var(--serif);font-size:18px;padding:8px 0 22px;max-width:60ch}
-.catatan{color:var(--muted);font-size:12px;max-width:76ch;margin:14px 0 0}
-.chip.kecil{min-height:32px;padding:0 10px;font-size:12px}
-.tanggal{min-height:44px;padding:0 10px;font:inherit;font-size:14px;color:var(--ink);
-border:1px solid var(--rule);border-radius:4px;background:var(--surface)}
-.kepala-bagian{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
-.pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
-.grafik{margin:0;background:#fff;border:1px solid var(--rule);padding:12px 16px 4px;position:relative}
-.grafik-identitas{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:0 0 2px}
-.grafik-identitas b{font-family:var(--serif);font-weight:700;font-size:22px;letter-spacing:-0.01em}
-.grafik-identitas span{color:var(--muted);font-size:14px}
-.grafik-tombol{display:flex;flex-wrap:wrap;gap:8px}
-.grafik-tip{position:absolute;z-index:2;background:#fff;border:1px solid var(--ink);
-padding:6px 9px;font-size:13px;line-height:1.4;white-space:nowrap;pointer-events:none}
+.sorot dt{color:var(--muted);font-size:11.5px;font-weight:500}
+.sorot dd{margin:3px 0 0;font-family:var(--mono);font-size:20px;font-weight:600;
+letter-spacing:-0.02em;line-height:1.2;color:var(--ink)}
+.sorot dd small{display:block;font-family:var(--sans);font-size:12px;font-weight:400;
+color:var(--muted);letter-spacing:0;margin-top:3px;line-height:1.35}
+.grafik{margin:0;padding:10px 0 6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+position:relative}
+.grafik-identitas{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:0 0 6px}
+.grafik-identitas b{font-weight:600;font-size:14px;color:var(--ink)}
+.grafik-identitas span{color:var(--muted);font-size:12.5px}
 .grafik-kepala{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
-gap:10px 16px;padding:0 0 8px}
-.legenda-series{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
-.legenda-series label{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
-.legenda-series label::before{content:"";display:inline-block;flex:0 0 16px;width:16px}
+gap:8px 14px;padding:0 0 8px}
+.legenda-series{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px}
+.legenda-series label{display:inline-flex;align-items:center;gap:7px;min-height:32px;cursor:pointer;
+color:var(--ink-2);font-weight:500}
+.legenda-series input[type="checkbox"]{accent-color:var(--btn-dark);width:15px;height:15px;margin:0;
+cursor:pointer}
+.legenda-series label::before{content:"";display:inline-block;flex:0 0 14px;width:14px}
 .legenda-series label.leg-tmat::before{height:2px;background:var(--seri-tmat)}
 .legenda-series label.leg-tanah::before{height:0;border-top:2px dashed var(--seri-tanah)}
-.legenda-series label.leg-hujan::before{height:9px;width:9px;flex-basis:9px;background:var(--seri-hujan)}
-.grafik .plot{width:100%;height:320px;display:block;overflow:hidden;border:0;background:#fff;cursor:crosshair}
-.grafik .g-grid{stroke:var(--rule-soft);stroke-width:1}
-.grafik .g-axis{stroke:var(--rule);stroke-width:1}
-.grafik .g-label{fill:var(--muted);font-size:12px}
-.grafik .g-judul-sumbu{fill:var(--muted);font-size:12px}
-.grafik .g-silang{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 3;pointer-events:none}
-.grafik .g-titik{stroke:#fff;stroke-width:1.5;pointer-events:none}
+.legenda-series label.leg-hujan::before{height:9px;width:9px;flex-basis:9px;border-radius:1px;
+background:var(--seri-hujan)}
+.grafik-tombol{display:flex;flex-wrap:wrap;gap:6px}
+.grafik .plot{width:100%;height:330px;display:block;overflow:hidden;border:0;background:var(--bg);
+cursor:crosshair;touch-action:pan-y}
+.grafik .g-grid{stroke:var(--line-soft);stroke-width:1}
+.grafik .g-axis{stroke:var(--line);stroke-width:1}
+.grafik .g-batas-kering{stroke:var(--dry);stroke-width:1;stroke-dasharray:4 3;opacity:.7}
+.grafik .g-batas-dangkal{stroke:var(--wet);stroke-width:1;stroke-dasharray:4 3;opacity:.7}
+.grafik .g-batas-teks{font-size:11px;font-weight:600;paint-order:stroke;stroke:var(--bg);
+stroke-width:3px;stroke-linejoin:round;font-family:var(--sans)}
+.grafik .g-batas-teks-kering{fill:var(--dry)}
+.grafik .g-batas-teks-dangkal{fill:var(--wet)}
+.grafik .g-label{fill:var(--muted);font-size:11px;font-family:var(--mono)}
+.grafik .g-judul-sumbu{fill:var(--muted);font-size:11px;font-family:var(--sans);font-weight:500}
+.grafik .g-silang{stroke:var(--ink);stroke-width:1;stroke-dasharray:2 3;pointer-events:none}
+.grafik .g-titik{stroke:#FFFFFF;stroke-width:1.5;pointer-events:none}
 .grafik .g-titik-tmat{fill:var(--seri-tmat)}
 .grafik .g-titik-tanah{fill:var(--seri-tanah)}
 .grafik .g-titik-hujan{fill:var(--seri-hujan)}
-.grafik .g-garis{fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.grafik .g-garis{fill:none;stroke-width:1.85;stroke-linejoin:round;stroke-linecap:round}
 .grafik .g-tmat{stroke:var(--seri-tmat)}
-.grafik .g-tanah{stroke:var(--seri-tanah);stroke-width:1.25;stroke-dasharray:4 2}
+.grafik .g-tanah{stroke:var(--seri-tanah);stroke-width:1.35;stroke-dasharray:5 3}
 .grafik .g-batang{fill:var(--seri-hujan)}
 .grafik .g-hujan-grid{stroke:var(--seri-hujan-garis);stroke-width:1;stroke-dasharray:3 4}
-.grafik .g-pilih{fill:var(--teal);opacity:.12;stroke:var(--teal);stroke-width:1}
+.grafik .g-pilih{fill:var(--ink);opacity:.08;stroke:var(--ink);stroke-width:1}
 .grafik .g-hit{cursor:crosshair}
-table th a{color:inherit;text-decoration:none;border:0}
-table th a:hover{text-decoration:underline}
+.grafik-tip{position:absolute;z-index:4;background:var(--btn-dark);color:#FFFFFF;border-radius:var(--r);
+padding:7px 10px;font-size:12px;line-height:1.45;white-space:nowrap;pointer-events:none;
+box-shadow:0 6px 18px rgba(9,9,11,.18)}
+.pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 10px}
+.pager .label{color:var(--muted);font-size:12px;font-weight:500}
+.kosong-panel{font-size:14px;padding:14px 0;max-width:60ch;color:var(--ink-2)}
+.catatan{color:var(--muted);font-size:12px;max-width:76ch;margin:8px 0 0;line-height:1.5}
+.tabel-sub{margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.45}
+.kaki{padding:16px 0 32px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:1.5}
+.kaki p{margin:0 0 3px}
+table th a{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
+table th a:hover{color:var(--ink);text-decoration:underline}
+.tabel-jam th[scope=row]{text-align:left;font-weight:500;color:var(--ink);font-family:var(--mono);
+font-size:11.5px;padding-left:12px}
+.tabel-jam th[scope=col]:first-child{text-align:left;padding-left:12px}
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:.01ms!important;animation-duration:.01ms!important;scroll-behavior:auto!important}
+}
 @media (max-width:900px){
-  .wrap{padding:0 18px}
-  th.jam,td.jam,th.jaringan,td.jaringan{display:none}
-  .lencana{white-space:normal}
-  th.alat,td.alat{min-width:102px}
-  th.status,td.status{min-width:68px}
-  th.akhir,td.akhir{min-width:50px}
-  th.baterai,td.baterai{min-width:68px}
-  .alat a.nama{font-size:14px}
-  .alat a.nama,.alat .lokasi{white-space:normal}
-  .scroll{max-height:none}
+  .wrap{padding:0 16px}
+  main.wrap{padding-top:12px}
+  .btn,.btn-kecil,select,.tanggal{min-height:44px;font-size:13px}
+  .seg a{min-height:44px;padding:0 12px;font-size:13px}
+  .isu-nama,.isu-link,.legenda-series label{min-height:44px}
+  .isu-ket{margin-left:0}
+  .toolbar .kanan{margin-left:0;width:100%}
   .sorot{grid-template-columns:1fr 1fr}
-  .sorot > div{border-right:0;padding-right:0}
+  .sorot > div{padding:10px 10px 10px 0;border-bottom:1px solid var(--line-soft)}
+  .sorot > div:nth-child(2n){border-right:0;padding-left:12px;padding-right:0}
+  .sorot > div:nth-last-child(-n+2){border-bottom:0}
+  .scroll.matriks-wrap{max-height:none;overflow:visible;border:0;border-radius:0;background:transparent}
+  .tabel-matriks{display:block}
+  .tabel-matriks caption{display:block;padding:8px 0;background:transparent;border-bottom:1px solid var(--line)}
+  .tabel-matriks thead{display:none}
+  .tabel-matriks tbody{display:block}
+  .tabel-matriks tr.grup{display:block}
+  .tabel-matriks tr.grup th{display:block;padding:8px 0 6px;background:transparent;
+  border-bottom:1px solid var(--line);margin-top:10px}
+  .tabel-matriks tr.baris-alat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;
+  padding:10px 0 12px;background:transparent;border-bottom:1px solid var(--line)}
+  .tabel-matriks tr.baris-alat:hover th.alat,.tabel-matriks tr.baris-alat:hover td{background:transparent}
+  .tabel-matriks th.alat{position:static;grid-column:1 / 3;min-width:0;padding:0 8px 6px 0;border:0;
+  white-space:normal;background:transparent}
+  .tabel-matriks .alat a.nama{min-height:44px;font-size:14.5px}
+  .tabel-matriks .alat .lokasi{margin-top:-6px}
+  .tabel-matriks td.jam{display:none}
+  .tabel-matriks td.status{grid-column:3 / 4;grid-row:1;display:flex;flex-direction:column;
+  align-items:flex-end;justify-content:center;padding:0 0 6px;border:0;text-align:right;white-space:normal}
+  .tabel-matriks td.akhir,.tabel-matriks td.baterai,.tabel-matriks td.jaringan{
+  display:block;min-width:0;padding:6px 8px 6px 0;border:0;border-top:1px solid var(--line-soft);
+  text-align:left;white-space:normal;background:transparent}
+  .tabel-matriks td.akhir.kering{background:var(--dry-bg);padding-left:8px;border-radius:var(--r-sm)}
+  .tabel-matriks td.akhir.dangkal{background:var(--wet-bg);padding-left:8px;border-radius:var(--r-sm)}
+  .tabel-matriks td.baterai,.tabel-matriks td.jaringan{padding-left:10px;border-left:1px solid var(--line-soft)}
+  .tabel-matriks td.akhir::before,.tabel-matriks td.baterai::before,.tabel-matriks td.jaringan::before{
+  content:attr(data-label);display:block;font-family:var(--sans);font-size:11px;font-weight:500;
+  color:var(--muted);margin-bottom:2px}
+  .tabel-matriks td.akhir.kering::before{color:var(--dry)}
+  .tabel-matriks td.akhir.dangkal::before{color:var(--wet)}
+  .tabel-matriks td.akhir{font-size:14px}
+  .tabel-matriks td.pita-sel{display:block;grid-column:1 / -1;padding:6px 0 0;border:0;text-align:left;
+  white-space:normal}
+  .grafik .plot{height:290px}
 }
 """
 
@@ -414,7 +568,12 @@ def masalah_alat(
             masalah.append((f"{status} {lama}", kelas, waktu, waktu, s["terakhir"] or ""))
     label_b, kelas_b = status_baterai(s["batt_soc"])
     if kelas_b in ("s-tidak", "s-lambat"):
-        mulai = sejak_masalah(conn, s["imei"], "batt_soc >= 30", "batt_soc < 30")
+        syarat_ok, syarat_masalah = (
+            ("batt_soc >= 30", "batt_soc < 30")
+            if kelas_b == "s-tidak"
+            else ("batt_soc > 50", "batt_soc <= 50")
+        )
+        mulai = sejak_masalah(conn, s["imei"], syarat_ok, syarat_masalah)
         masalah.append(
             (
                 f"Baterai {label_b.lower()} {num(s['batt_soc'], 0)}%",
@@ -447,10 +606,19 @@ def render(judul: str, isi: str, kepala: str) -> str:
 <body>{kepala}<main class="wrap">{isi}</main></body></html>"""
 
 
-def masthead(judul: str, dateline: str) -> str:
+def masthead(
+    judul: str, dateline: str, induk: tuple[str, str] | None = None
+) -> str:
+    jejak = (
+        f'<a href="{induk[1]}">{esc(induk[0])}</a><span class="sep" aria-hidden="true">/</span>'
+        if induk
+        else ""
+    )
     return (
-        f'<header class="masthead"><div class="wrap"><h1>{esc(judul)}</h1>'
-        f'<p class="dateline">{dateline}</p></div></header>'
+        f'<header class="topbar"><div class="wrap"><div class="topbar-inner">'
+        f'<div class="crumb">{jejak}<h1>{esc(judul)}</h1></div>'
+        f'<p class="dateline">{dateline}</p>'
+        "</div></div></header>"
     )
 
 
@@ -600,19 +768,58 @@ def teks_info(conn: sqlite3.Connection) -> str:
     return "\n".join(baris)
 
 
+def label_tanggal_iso(tgl: str) -> str:
+    """Ubah YYYY-MM-DD menjadi format EYD, misalnya 10 Desember 2026."""
+    try:
+        d = datetime.strptime(tgl, "%Y-%m-%d").date()
+    except ValueError:
+        return tgl
+    return f"{d.day} {BULAN[d.month]} {d.year}"
+
+
+def pita_24_jam(
+    imei: str,
+    jam: list[str],
+    nilai: dict[tuple[str, str], float | None],
+    hujan_mm: float,
+) -> str:
+    """Pita 24 ruas warna zona untuk layar HP agar tren 24 jam tetap terbaca."""
+    hitung = {"kering": 0, "ideal": 0, "dangkal": 0, "kosong": 0}
+    ruas: list[str] = []
+    for h in jam:
+        z = zona(nilai.get((imei, h)))
+        hitung[z] += 1
+        ruas.append(f'<span class="{z}"></span>')
+    bagian = [
+        f"{hitung[k]} {NAMA_ZONA[k].lower()}"
+        for k in ("kering", "dangkal", "ideal", "kosong")
+        if hitung[k]
+    ]
+    ringkas = "24 jam: " + ", ".join(bagian)
+    if hujan_mm > 0:
+        ringkas += f" · hujan {num(hujan_mm)} mm"
+    return (
+        f'<div class="pita-24" role="img" aria-label="{esc(ringkas)}">'
+        f'{"".join(ruas)}</div><span class="pita-ket">{esc(ringkas)}</span>'
+    )
+
+
 def blok_perlu_dicek(
     daftar: list[dict], total: int, area: str, pt: str, sekarang: datetime
 ) -> tuple[str, str]:
     if not daftar:
         return (
-            f'<p class="aman">Semua {total} alat aktif, baterai dan sinyal normal.</p>',
+            f'<p class="aman-bar"><i class="dot dot-ok" aria-hidden="true"></i>'
+            f"Semua {total} alat aktif, baterai dan sinyal normal.</p>",
             "",
         )
     baris = []
     for d in daftar:
         s = d["s"]
+        kritis = any(kelas == "s-tidak" for _, kelas, _, _, _ in d["masalah"])
+        titik = "dot-red" if kritis else "dot-amber"
         lencana = "".join(
-            f'<span class="lencana {kelas}">{esc(teks)}</span>'
+            f'<span class="tag {kelas}">{esc(teks)}</span>'
             for teks, kelas, _, _, _ in d["masalah"]
         )
         waktu = next((m[2] for m in d["masalah"] if m[2]), "")
@@ -624,18 +831,27 @@ def blok_perlu_dicek(
         )
         if sejak and sejak != waktu:
             ket += f" · sejak <time>{esc(sejak)}</time>"
+        tmat_ket = (
+            f'TMAT <span class="angka">{num(s["nilai_terakhir"])} cm</span> ({NAMA_ZONA[zona(s["nilai_terakhir"])]})'
+            if s["nilai_terakhir"] is not None
+            else "TMAT kosong"
+        )
         lokasi = " · ".join(
             x for x in (s["pt"], s["region"], (s["uplink_mode"] or "").upper()) if x
         )
+        tautan_netra = f"{NETRA_SINGLE}{s['imei']}"
         baris.append(
-            f'<li><div class="baris1">'
-            f'<a class="nl" href="/stasiun/{esc(s["imei"])}'
+            f'<li><div class="isu-utama"><div class="isu-baris1">'
+            f'<a class="isu-nama" href="/stasiun/{esc(s["imei"])}'
             f'{qs(area=area, pt=pt) if (area or pt) else ""}">'
-            f'{esc(s["name"])}</a>{lencana}</div>'
-            f'<p class="ket">{esc(lokasi)} · {ket}</p></li>'
+            f'<i class="dot {titik}" aria-hidden="true"></i>{esc(s["name"])}</a>'
+            f"{lencana}</div>"
+            f'<p class="isu-ket">{esc(lokasi)} · {tmat_ket} · {ket}</p></div>'
+            f'<a class="isu-link" href="{esc(tautan_netra)}" target="_blank" '
+            f'rel="noopener noreferrer">Netra360 {IKON_LUAR}</a></li>'
         )
     teks = teks_whatsapp(daftar, total, area, pt, sekarang)
-    return f'<ul class="senarai">{"".join(baris)}</ul>', teks
+    return f'<ul class="isu-list">{"".join(baris)}</ul>', teks
 
 
 def halaman_matriks(
@@ -650,76 +866,109 @@ def halaman_matriks(
     stasiun = muat_stasiun(conn)
     if not jam or not stasiun:
         return (
-            '<section><p class="kosong-panel">Data arsip belum tersedia. '
-            "Hubungi admin bila ini berulang.</p></section>",
+            '<section class="seksi"><p class="kosong-panel">Data arsip belum tersedia. '
+            "Hubungi admin bila kondisi ini berulang.</p></section>",
             "Arsip masih kosong",
             "Arsip TMAT per jam",
         )
 
     semua_pt = sorted({s["pt"] for s in stasiun if s["pt"]})
-    tampil = stasiun
-    if area:
-        tampil = [s for s in tampil if s["region"] == area]
-    if pt:
-        tampil = [s for s in tampil if s["pt"] == pt]
-    if hanya_masalah:
-        tampil = [s for s in tampil if masalah_alat(conn, s, sekarang)]
+    lingkup = [
+        s
+        for s in stasiun
+        if (not area or s["region"] == area) and (not pt or s["pt"] == pt)
+    ]
+    masalah_map = {s["imei"]: masalah_alat(conn, s, sekarang) for s in lingkup}
+    daftar_perlu = [
+        {"s": s, "masalah": masalah_map[s["imei"]]}
+        for s in lingkup
+        if masalah_map[s["imei"]]
+    ]
+    tampil = [s for s in lingkup if masalah_map[s["imei"]]] if hanya_masalah else lingkup
 
-    nilai = {
-        (r["imei"], r["hour_iso"]): r["tmat_cm"]
-        for r in conn.execute(
-            "SELECT imei, hour_iso, tmat_cm FROM reading WHERE hour_iso >= ?", (jam[0],)
-        )
-    }
+    nilai: dict[tuple[str, str], float | None] = {}
+    hujan_24: dict[str, float] = {}
+    for r in conn.execute(
+        "SELECT imei, hour_iso, tmat_cm, rain_mm FROM reading WHERE hour_iso >= ?",
+        (jam[0],),
+    ):
+        nilai[(r["imei"], r["hour_iso"])] = r["tmat_cm"]
+        if r["rain_mm"] is not None and r["rain_mm"] > 0:
+            hujan_24[r["imei"]] = hujan_24.get(r["imei"], 0.0) + float(r["rain_mm"])
+
+    total = len(lingkup)
+    jumlah_masalah = len(daftar_perlu)
+    jumlah_aktif = sum(
+        1 for s in lingkup if status_pengiriman(s["terakhir"], sekarang)[2] == "s-aktif"
+    )
+    jumlah_kering = sum(1 for s in lingkup if zona(s["nilai_terakhir"]) == "kering")
+    jumlah_hujan = sum(1 for s in lingkup if hujan_24.get(s["imei"], 0.0) > 0)
+
+    tautan_toggle_masalah = "/" + qs(
+        area=area, pt=pt, masalah="" if hanya_masalah else "1"
+    )
+    tautan_xlsx = f'/unduh/matriks.xlsx{qs(area=area, pt=pt, masalah="1" if hanya_masalah else "")}'
+    dot_masalah = "dot-red" if jumlah_masalah > 0 else "dot-ok"
+    kelas_masalah = " is-kritis" if jumlah_masalah > 0 else ""
+    kelas_kering = " is-kering" if jumlah_kering > 0 else ""
+    kelas_hujan = " is-hujan" if jumlah_hujan > 0 else ""
+
+    status_strip = (
+        '<div class="status-strip" aria-label="Ringkasan kondisi alat">'
+        '<div class="stat-group">'
+        f'<a class="stat-item{kelas_masalah}" href="{tautan_toggle_masalah}">'
+        f'<i class="dot {dot_masalah}" aria-hidden="true"></i><b>{jumlah_masalah}</b> perlu dicek</a>'
+        '<span class="stat-item">'
+        f'<i class="dot dot-ok" aria-hidden="true"></i><b>{jumlah_aktif}/{total}</b> aktif</span>'
+        f'<span class="stat-item{kelas_kering}">'
+        f'<i class="dot dot-dry" aria-hidden="true"></i><b>{jumlah_kering}</b> zona kering</span>'
+        f'<span class="stat-item{kelas_hujan}">'
+        f'<i class="dot dot-wet" aria-hidden="true"></i><b>{jumlah_hujan}</b> hujan 24 jam</span>'
+        "</div>"
+        f'<a class="btn btn-kecil" href="{tautan_xlsx}">{IKON_UNDUH} Unduh Excel</a>'
+        "</div>"
+    )
 
     chip_area = "".join(
-        f'<a class="chip" href="/{qs(area=k, pt=pt)}"'
+        f'<a href="/{qs(area=k, pt=pt, masalah="1" if hanya_masalah else "")}"'
         f'{" aria-current=page" if k == area else ""}>{esc(k or "Semua area")}</a>'
         for k in [""] + AREA
     )
     pilihan = "".join(
-        f'<option value="/{qs(area=area, pt=k)}"{" selected" if k == pt else ""}>'
+        f'<option value="/{qs(area=area, pt=k, masalah="1" if hanya_masalah else "")}"'
+        f'{" selected" if k == pt else ""}>'
         f"{esc(k) if k else 'Semua PT'}</option>"
         for k in [""] + semua_pt
     )
-    tautan_masalah = "/" + qs(area=area, pt=pt, masalah="1")
     filter_bar = (
-        '<nav class="filter" aria-label="Saring data">'
-        f'<span class="label">Area</span>{chip_area}'
-        f'<span class="label">PT</span>'
-        f'<select aria-label="Pilih PT" onchange="location.href=this.value">{pilihan}</select>'
-        f'<a class="chip" href="{tautan_masalah}"'
-        f'{" aria-current=page" if hanya_masalah else ""}>Hanya yang bermasalah</a>'
+        '<nav class="toolbar" aria-label="Saring data">'
+        f'<span class="seg" role="group" aria-label="Area">{chip_area}</span>'
+        f'<span class="grup-chip"><span class="label">PT</span>'
+        f'<select aria-label="Pilih PT" onchange="location.href=this.value">{pilihan}</select></span>'
+        f'<a class="btn" href="{tautan_toggle_masalah}"'
+        f'{" aria-current=page" if hanya_masalah else ""}>Hanya perlu dicek</a>'
         + (
-            '<a class="chip" href="/">Tampilkan semua</a>'
+            '<a class="btn btn-ghost" href="/">Hapus filter</a>'
             if (area or pt or hanya_masalah)
             else ""
         )
-        + f'<a class="chip" href="/unduh/matriks.xlsx{qs(area=area, pt=pt, masalah="1" if hanya_masalah else "")}">Unduh Excel</a>'
         + "</nav>"
     )
 
-    total = len(
-        [
-            s
-            for s in stasiun
-            if (not area or s["region"] == area) and (not pt or s["pt"] == pt)
-        ]
-    )
-    daftar_perlu = daftar_perlu_dicek(conn, stasiun, sekarang, area, pt)
-    jumlah_masalah = len(daftar_perlu)
     blok, teks_wa = blok_perlu_dicek(daftar_perlu, total, area, pt, sekarang)
-    ringkas = (
-        f'<p class="ringkas">{total} alat dipantau, '
-        f'<strong class="warn">{jumlah_masalah} perlu dicek</strong>. '
-        "Sisanya mengirim normal pada jam terakhir. Angka di bawah dibaca "
-        "per jam, bukan rata-rata harian.</p>"
-    )
 
     kepala_band = "".join(
         f'<th class="jam" colspan="{n}">{esc(t)}</th>' for t, n in label_band(jam)
     )
-    kepala_jam = "".join(f'<th class="jam">{label_jam(h)}</th>' for h in jam)
+    batas_hari = {
+        i
+        for i, h in enumerate(jam)
+        if i == 0 or label_tanggal(h) != label_tanggal(jam[i - 1])
+    }
+    kepala_jam = "".join(
+        f'<th class="jam{" hari-baru" if i in batas_hari else ""}">{label_jam(h)}</th>'
+        for i, h in enumerate(jam)
+    )
 
     baris: list[str] = []
     grup_sekarang = None
@@ -728,43 +977,59 @@ def halaman_matriks(
             grup_sekarang = s["pt"]
             baris.append(
                 f'<tr class="grup"><th colspan="{len(jam) + 5}" scope="rowgroup">'
-                f"{esc(grup_sekarang or 'Tanpa PT')}</th></tr>"
+                f"PT {esc(grup_sekarang or 'Tanpa PT')}</th></tr>"
             )
         status, lama, kelas = status_pengiriman(s["terakhir"], sekarang)
         label_b, kelas_b = status_baterai(s["batt_soc"])
         label_s, kelas_s = status_sinyal(s["rtt_ms"])
         z = zona(s["nilai_terakhir"])
-        up = (s["uplink_mode"] or "").upper() or "Uplink tidak tercatat"
+        up = (s["uplink_mode"] or "").upper() or "Sambungan tidak tercatat"
         if s["terakhir"] and s["nilai_terakhir"] is not None:
-            ket = f"<b>{esc(up)}</b> · {NAMA_ZONA[z]} · {label_jam(s['terakhir'])}"
+            ket = f"<b>{esc(up)}</b> · {NAMA_ZONA[z]} · {label_jam(s['terakhir'])}&nbsp;WIB"
         elif s["terakhir"]:
-            ket = f"<b>{esc(up)}</b> · angka kosong · {label_jam(s['terakhir'])}"
+            ket = f"<b>{esc(up)}</b> · angka kosong · {label_jam(s['terakhir'])}&nbsp;WIB"
         else:
             ket = f"<b>{esc(up)}</b> · belum pernah kirim"
         sel = "".join(
-            f'<td class="jam v {zona(nilai.get((s["imei"], h)))}">'
+            f'<td class="jam v {zona(nilai.get((s["imei"], h)))}{" hari-baru" if i in batas_hari else ""}">'
             f"{num(nilai.get((s['imei'], h)))}</td>"
-            for h in jam
+            for i, h in enumerate(jam)
+        )
+        pita = pita_24_jam(s["imei"], jam, nilai, hujan_24.get(s["imei"], 0.0))
+
+        # status sehat tampil tenang tanpa kotak pil agar gangguan langsung menonjol
+        sel_status = (
+            f'<span class="st-tenang"><i class="dot dot-ok" aria-hidden="true"></i>{esc(status)}</span>'
+            if kelas == "s-aktif"
+            else f'<span class="tag {kelas}">{esc(status)}</span>'
+        )
+        sel_baterai = (
+            f'<span class="val-tenang">{num(s["batt_soc"], 0)}%</span><span class="d">{esc(label_b)}</span>'
+            if kelas_b in ("s-aktif", "")
+            else f'<span class="tag {kelas_b}">{num(s["batt_soc"], 0)}%</span><span class="d">{esc(label_b)}</span>'
+        )
+        sel_jaringan = (
+            f'<span class="val-tenang">{num(s["rtt_ms"], 0)} ms</span><span class="d">{esc(label_s)}</span>'
+            if kelas_s in ("s-aktif", "")
+            else f'<span class="tag {kelas_s}">{num(s["rtt_ms"], 0)} ms</span><span class="d">{esc(label_s)}</span>'
         )
         baris.append(
-            f'<tr><th class="alat" scope="row">'
+            f'<tr class="baris-alat"><th class="alat" scope="row">'
             f'<a class="nama" href="/stasiun/{esc(s["imei"])}{qs(area=area, pt=pt)}">'
             f'{esc(s["name"])}</a>'
             f'<span class="lokasi">{ket}</span></th>'
-            f'<td class="status"><span class="lencana {kelas}">{esc(status)}</span>'
-            f'<span class="d">{esc(lama)}</span></td>'
-            f'<td class="akhir v {z}">{num(s["nilai_terakhir"])}</td>'
-            f'<td class="baterai"><span class="lencana {kelas_b}">{esc(label_b)}</span>'
-            f'<span class="d">{num(s["batt_soc"], 0)}%</span></td>'
-            f'<td class="jaringan"><span class="lencana {kelas_s}">{esc(label_s)}</span>'
-            f'<span class="d">{num(s["rtt_ms"], 0)} ms</span></td>'
+            f'<td class="status">{sel_status}<span class="d">{esc(lama)}</span></td>'
+            f'<td class="akhir v {z}" data-label="TMAT terakhir">{num(s["nilai_terakhir"])}</td>'
+            f'<td class="baterai" data-label="Baterai">{sel_baterai}</td>'
+            f'<td class="jaringan" data-label="Jaringan">{sel_jaringan}</td>'
+            f'<td class="pita-sel">{pita}</td>'
             f"{sel}</tr>"
         )
 
     if teks_wa:
         tombol_wa = (
-            '<button class="chip" type="button" id="tombol-wa">'
-            "Copy untuk WhatsApp</button>"
+            f'<button class="btn btn-dark" type="button" id="tombol-wa">'
+            f"{IKON_SALIN} Salin teks WhatsApp</button>"
         )
         panel_wa = (
             '<p class="catatan" id="status-wa" role="status" aria-live="polite"></p>'
@@ -772,25 +1037,31 @@ def halaman_matriks(
             f'aria-hidden="true">{esc(teks_wa)}</textarea>'
             '<details id="cadangan-wa" hidden><summary>Lihat teks yang disalin</summary>'
             f'<pre class="teks-wa">{esc(teks_wa)}</pre>'
-            '<button class="chip" type="button" id="salin-ulang">Salin lagi</button>'
+            '<button class="btn" type="button" id="salin-ulang">Salin lagi</button>'
             "</details>" + SCRIPT_WA
         )
     else:
         tombol_wa = ""
         panel_wa = ""
 
-    isi = f"""{ringkas}{filter_bar}
-<section><div class="kepala-bagian"><h2>Perlu dicek</h2>{tombol_wa}</div>
-<p class="note">Alat yang berhenti mengirim, baterainya lemah, atau sambungannya lambat.
-Waktu di bawah ini adalah jam data terakhir yang masuk.</p>
+    cnt_kelas = " is-kritis" if jumlah_masalah > 0 else ""
+    isi = f"""{status_strip}{filter_bar}
+<section class="seksi"><div class="kepala-bagian">
+<div class="seksi-judul"><h2>Perlu dicek</h2><span class="cnt{cnt_kelas}">{jumlah_masalah}</span></div>
+{tombol_wa}</div>
+<p class="note">Alat yang berhenti mengirim, baterainya lemah atau waspada, atau sambungannya lambat.
+Waktu yang ditampilkan adalah jam data terakhir yang masuk.</p>
 {blok}{panel_wa}</section>
-<section><h2>Semua alat, 24 jam terakhir</h2>
+<section class="seksi"><div class="kepala-bagian">
+<div class="seksi-judul"><h2>Semua alat dalam 24 jam terakhir</h2><span class="cnt">{len(tampil)}</span></div>
+<div class="leg-kpn" aria-label="Keterangan zona kedalaman KPN">
+<span class="leg-item"><i class="sw sw-dry" aria-hidden="true"></i>Kering &lt; -40 cm</span>
+<span class="leg-item"><i class="sw sw-ideal" aria-hidden="true"></i>Ideal -40 sampai -10 cm</span>
+<span class="leg-item"><i class="sw sw-wet" aria-hidden="true"></i>Sangat dangkal &gt; -10 cm</span>
+</div></div>
 <p class="note">Angka adalah TMAT dalam cm, nilai terakhir pada jam itu. Angka negatif berarti
-muka air di bawah permukaan tanah.</p>
-<div class="ruler" role="img" aria-label="Skala kedalaman: Kering di bawah -40 cm, Ideal -40 sampai -10 cm, Sangat dangkal di atas -10 cm">
-<span class="k">Kering<br>di bawah -40</span><span class="i">Ideal<br>-40 sampai -10</span><span class="d">Sangat dangkal<br>di atas -10</span>
-</div>
-<div class="scroll"><table>
+muka air berada di bawah permukaan tanah.</p>
+<div class="scroll matriks-wrap"><table class="tabel-matriks">
 <caption>Arsip TMAT per jam, 24 jam sampai {esc(label_lengkap(jam[-1]))}. Angka dan warna zona selalu berpasangan.</caption>
 <thead><tr><th class="alat" rowspan="2" scope="col">Alat</th>
 <th class="status" rowspan="2" scope="col">Status</th>
@@ -798,16 +1069,17 @@ muka air di bawah permukaan tanah.</p>
 <th class="baterai" rowspan="2" scope="col">Baterai</th>
 <th class="jaringan" rowspan="2" scope="col">Jaringan</th>{kepala_band}</tr>
 <tr>{kepala_jam}</tr></thead>
-<tbody>{''.join(baris) or '<tr><td colspan="5" class="kosong-panel">Tidak ada alat yang cocok dengan filter.</td></tr>'}</tbody>
+<tbody>{''.join(baris) or f'<tr><td colspan="{len(jam) + 5}" class="kosong-panel">Tidak ada alat yang cocok dengan filter ini.</td></tr>'}</tbody>
 </table></div>
-<p class="catatan">Kolom paling kanan adalah jam terakhir yang sudah lengkap.
-Klik nama alat untuk melihat grafik 24 jam, baterai, dan sambungannya.</p></section>
-<footer class="kaki"><p>Sumber data: datalab.netra360.id, diambil tiap jam pada menit :10.</p>
+<p class="catatan">Kolom atau ruas paling kanan adalah jam terakhir yang sudah lengkap.
+Pilih nama alat untuk membuka grafik, baterai, dan jaringan.</p></section>
+<footer class="kaki"><p>Sumber data dari datalab.netra360.id, diambil setiap jam pada menit ke-10.</p>
 <p>Zona mengikuti ambang KPN: Kering di bawah -40 cm, Ideal -40 sampai -10 cm, Sangat dangkal di atas -10 cm.</p></footer>"""
 
     dateline = (
-        f"{len(tampil)} alat · diperbarui sampai {label_lengkap(jam[-1])} · "
-        "wilayah Kalimantan Barat dan Riau"
+        f'<span class="angka">{len(tampil)} alat</span> · '
+        f'<span class="angka">{esc(label_lengkap(jam[-1]))}</span> · '
+        "Kalimantan Barat dan Riau"
     )
     return isi, dateline, "Arsip TMAT per jam"
 
@@ -882,6 +1154,7 @@ def halaman_stasiun(
     )
 
     dari_iso, sampai_iso, dari_s, sampai_s = rentang_hari(dari, sampai)
+    rentang_eyd = f"{label_tanggal_iso(dari_s)} sampai {label_tanggal_iso(sampai_s)}"
     rows = conn.execute(
         """SELECT hour_iso, tmat_cm, rain_mm, soil_pct, batt_soc, batt_v,
                   batt_cur, batt_temp, rtt_ms, uplink_mode, sat
@@ -904,39 +1177,50 @@ def halaman_stasiun(
     ).fetchone()
     up = ((mode_row["uplink_mode"] if mode_row else "") or "").upper()
     dateline_alat = (
-        f"{esc(lokasi)} · {esc(s['region'] or '-')} · {esc(s['imei'])}"
+        f"{esc(lokasi)} · {esc(s['region'] or '-')} · "
+        f'<span class="angka">{esc(s["imei"])}</span>'
         + (f" · {esc(up)}" if up else "")
     )
 
-    # kontrol rentang: 3, 7, 14, 30 hari dan isian tanggal
     hari_ini = datetime.now(WIB).date()
-    preset = "".join(
-        f'<a class="chip" href="/stasiun/{esc(imei)}'
-        f'{qs(area=area, pt=pt, dari=(hari_ini - timedelta(days=n - 1)).isoformat(), sampai=hari_ini.isoformat())}">'
-        f"{n} hari</a>"
-        for n in (3, 7, 14, 30)
-    )
+    preset_items = []
+    for n in (3, 7, 14, 30):
+        p_dari = (hari_ini - timedelta(days=n - 1)).isoformat()
+        p_sampai = hari_ini.isoformat()
+        aktif = ' aria-current="page"' if (dari_s == p_dari and sampai_s == p_sampai) else ""
+        preset_items.append(
+            f'<a href="/stasiun/{esc(imei)}'
+            f'{qs(area=area, pt=pt, dari=p_dari, sampai=p_sampai)}"{aktif}>'
+            f"{n} hari</a>"
+        )
+    preset = "".join(preset_items)
     form_rentang = (
-        f'<form class="filter" method="get" action="/stasiun/{esc(imei)}">'
+        f'<form class="toolbar" method="get" action="/stasiun/{esc(imei)}">'
         f'<input type="hidden" name="pt" value="{esc(pt)}">'
         f'<input type="hidden" name="area" value="{esc(area)}">'
-        '<span class="label">Rentang</span>'
+        f'<span class="seg" role="group" aria-label="Preset rentang">{preset}</span>'
         f'<input class="tanggal" type="date" name="dari" value="{dari_s}" aria-label="Dari tanggal">'
         f'<input class="tanggal" type="date" name="sampai" value="{sampai_s}" aria-label="Sampai tanggal">'
-        '<button class="chip" type="submit">Terapkan</button>'
-        f'<span class="label">{preset}</span>'
+        '<button class="btn btn-dark" type="submit">Terapkan</button>'
         "</form>"
+    )
+
+    status_chip = (
+        f'<span class="st-tenang"><i class="dot dot-ok" aria-hidden="true"></i>{esc(status)}</span>'
+        if kelas == "s-aktif"
+        else f'<span class="tag {kelas}">{esc(status)}</span>'
     )
 
     if not rows:
         awal = conn.execute("SELECT MIN(hour_iso) AS h FROM reading").fetchone()["h"]
-        isi = f"""<nav class="filter"><a class="chip" href="{kembali}">← Semua alat</a>
-<span class="lencana {kelas}">{esc(status)}</span></nav>
+        isi = f"""<div class="status-strip">
+<div class="stat-group"><a class="btn btn-kecil" href="{kembali}">{IKON_KEMBALI} Semua alat</a>{status_chip}</div>
+<a class="btn btn-kecil" href="{esc(tautan)}" rel="noopener noreferrer" target="_blank">Buka Netra360 {IKON_LUAR}</a></div>
 {form_rentang}
-<section><h2>{esc(s['name'])}</h2>
-<p class="note">Tidak ada data pada rentang {dari_s} sampai {sampai_s}.
+<section class="seksi"><h2>Ringkasan perangkat</h2>
+<p class="note">Belum ada data pada rentang {esc(rentang_eyd)}.
 Arsip menyimpan data mulai {label_lengkap(awal) if awal else '-'}.</p></section>
-<footer class="kaki"><p>Sumber data: datalab.netra360.id.</p></footer>"""
+<footer class="kaki"><p>Sumber data dari datalab.netra360.id.</p></footer>"""
         return isi, dateline_alat, f"{s['name']} · Arsip TMAT"
 
     akhir = rows[-1]
@@ -944,7 +1228,6 @@ Arsip menyimpan data mulai {label_lengkap(awal) if awal else '-'}.</p></section>
     label_s, kelas_s = status_sinyal(akhir["rtt_ms"])
     mode = (akhir["uplink_mode"] or "tidak tercatat").upper()
 
-    # grafik memakai seluruh baris dalam rentang
     data_grafik = [
         [
             int(parse_hour(r["hour_iso"]).timestamp() * 1000),
@@ -957,28 +1240,27 @@ Arsip menyimpan data mulai {label_lengkap(awal) if awal else '-'}.</p></section>
     grafik = (
         '<figure class="grafik">'
         f'<div class="grafik-identitas"><b id="grafik-nama">{esc(s["name"])}</b>'
-        f'<span id="grafik-rentang">{dari_s} s/d {sampai_s}</span></div>'
+        f'<span id="grafik-rentang">{esc(rentang_eyd)}</span></div>'
         '<figcaption class="grafik-kepala">'
         '<span class="legenda-series">'
         '<label class="leg-tmat"><input type="checkbox" data-serie="tmat" checked> TMAT (cm)</label>'
-        '<label class="leg-tanah"><input type="checkbox" data-serie="soil" checked> Kelembaban tanah (%)</label>'
+        '<label class="leg-tanah"><input type="checkbox" data-serie="soil" checked> Kelembapan tanah (%)</label>'
         '<label class="leg-hujan"><input type="checkbox" data-serie="rain" checked> Curah hujan (mm)</label>'
         "</span>"
         '<span class="grafik-tombol">'
-        '<button class="chip kecil" type="button" id="grafik-salin">Salin gambar</button>'
-        '<button class="chip kecil" type="button" id="grafik-reset">Reset zoom</button>'
+        f'<button class="btn btn-dark btn-kecil" type="button" id="grafik-salin">{IKON_SALIN} Salin gambar</button>'
+        '<button class="btn btn-kecil" type="button" id="grafik-reset">Kembalikan tampilan</button>'
         "</span>"
         "</figcaption>"
         '<svg id="grafik-tmat" class="plot" role="img" '
-        'aria-label="Grafik TMAT, kelembaban tanah, dan curah hujan per jam"></svg>'
+        'aria-label="Grafik TMAT, kelembapan tanah, dan curah hujan per jam"></svg>'
         '<div id="grafik-tip" class="grafik-tip" hidden></div>'
         '<p class="catatan" id="grafik-info"></p>'
-        '<p class="catatan" id="grafik-status" role="status"></p>'
+        '<p class="catatan" id="grafik-status" role="status" aria-live="polite"></p>'
         "</figure>"
         f'<script id="data-grafik" type="application/json">{json.dumps(data_grafik, separators=(",", ":"))}</script>'
     )
 
-    # tabel: urut, halaman
     urut = urut if urut in URUT_KOLOM else "waktu"
     arah = "asc" if arah == "asc" else "desc"
     per = per if per in (25, 50, 100) else 50
@@ -996,10 +1278,10 @@ Arsip menyimpan data mulai {label_lengkap(awal) if awal else '-'}.</p></section>
         return "/stasiun/" + esc(imei) + qs(**{k: str(v) for k, v in dasar.items()})
 
     kepala = "".join(
-        f'<th scope="col"{" style='text-align:left'" if k == "waktu" else ""}>'
+        f'<th scope="col">'
         f'<a href="{tautan_tabel(urut=k, arah=("asc" if (urut == k and arah == "desc") else "desc"), hal=1)}">'
         f"{judul}"
-        f"{' ↑' if urut == k and arah == 'asc' else ' ↓' if urut == k else ''}"
+        f"{IKON_NAIK if urut == k and arah == 'asc' else IKON_TURUN if urut == k else ''}"
         "</a></th>"
         for k, judul, _ in KOLOM_TABEL
     )
@@ -1017,46 +1299,49 @@ Arsip menyimpan data mulai {label_lengkap(awal) if awal else '-'}.</p></section>
 
     halaman_tautan = []
     if halaman > 1:
-        halaman_tautan.append(f'<a class="chip kecil" href="{tautan_tabel(hal=halaman - 1)}">← Sebelumnya</a>')
+        halaman_tautan.append(f'<a class="btn btn-kecil" href="{tautan_tabel(hal=halaman - 1)}">Sebelumnya</a>')
     halaman_tautan.append(f'<span class="label">Halaman {halaman} dari {max(1, (jumlah + per - 1) // per)} · {jumlah} baris</span>')
     if halaman * per < jumlah:
-        halaman_tautan.append(f'<a class="chip kecil" href="{tautan_tabel(hal=halaman + 1)}">Berikutnya →</a>')
+        halaman_tautan.append(f'<a class="btn btn-kecil" href="{tautan_tabel(hal=halaman + 1)}">Berikutnya</a>')
     per_tautan = "".join(
-        f'<a class="chip kecil" href="{tautan_tabel(per=n, hal=1)}"'
+        f'<a class="btn btn-kecil" href="{tautan_tabel(per=n, hal=1)}"'
         f'{" aria-current=page" if per == n else ""}>{n}</a>'
         for n in (25, 50, 100)
     )
     pager = (
         '<div class="pager">' + "".join(halaman_tautan)
-        + '<span class="label">Baris</span>' + per_tautan + "</div>"
+        + '<span class="label">Baris per halaman</span>' + per_tautan + "</div>"
     )
 
-    isi = f"""<nav class="filter"><a class="chip" href="{kembali}">← Semua alat</a>
-<span class="lencana {kelas}">{esc(status)}</span>
-<span class="label">data terakhir {esc(label_lengkap(akhir['hour_iso']))}</span></nav>
-{form_rentang}
-<section><h2>{esc(s['name'])}</h2>
+    isi = f"""<div class="status-strip">
+<div class="stat-group"><a class="btn btn-kecil" href="{kembali}">{IKON_KEMBALI} Semua alat</a>
+{status_chip}
+<span class="stat-item">Data terakhir {esc(label_lengkap(akhir['hour_iso']))}</span></div>
+<a class="btn btn-kecil" href="{esc(tautan)}" rel="noopener noreferrer" target="_blank">Buka Netra360 {IKON_LUAR}</a>
+</div>
 <dl class="sorot">
 <div><dt>TMAT terakhir</dt><dd>{num(akhir['tmat_cm'])} cm<small>{NAMA_ZONA[zona(akhir['tmat_cm'])]} · {num(akhir['rain_mm'])} mm hujan</small></dd></div>
 <div><dt>Terakhir kirim</dt><dd>{esc(lama)}<small>{esc(label_lengkap(akhir['hour_iso']))}</small></dd></div>
 <div><dt>Baterai</dt><dd>{num(akhir['batt_soc'], 0)}%<small>{label_b} · {num(akhir['batt_v'], 2)} V · {num(akhir['batt_temp'], 1)} °C</small></dd></div>
-<div><dt>Jaringan</dt><dd>{num(akhir['rtt_ms'], 0)} ms<small>{label_s} · uplink {mode}</small></dd></div>
+<div><dt>Jaringan</dt><dd>{num(akhir['rtt_ms'], 0)} ms<small>{label_s} · sambungan {mode}</small></dd></div>
 </dl>
-<h2>Grafik</h2>
-<p class="note" id="grafik-catatan">TMAT dan kelembaban tanah memakai panel atas, curah hujan memakai
-pita bawah dengan skala sendiri (mm, sumbu kanan luar). Seret untuk zoom, gulir untuk zoom, klik ganda untuk reset.
-Arahkan kursor ke grafik untuk melihat nilai tiap jam. Jeda garis berarti data tidak ada.</p>
+{form_rentang}
+<section class="seksi"><h2>Grafik per jam</h2>
+<p class="note" id="grafik-catatan">TMAT dan kelembapan tanah memakai panel atas, sedangkan curah hujan memakai
+pita bawah dengan skala sendiri di sisi kanan luar. Seret atau gulir grafik untuk memperbesar, lalu klik dua kali untuk kembali.
+Arahkan kursor atau ketuk grafik untuk melihat angka per jam. Garis putus menandakan data kosong.</p>
 {grafik}</section>
-<section><div class="kepala-bagian"><h2>Angka per jam</h2>
-<a class="chip" href="/unduh/stasiun/{esc(imei)}.xlsx{qs(dari=dari_s, sampai=sampai_s)}">Unduh Excel</a></div>
+<section class="seksi"><div class="kepala-bagian"><h2>Angka per jam</h2>
+<a class="btn btn-kecil" href="/unduh/stasiun/{esc(imei)}.xlsx{qs(dari=dari_s, sampai=sampai_s)}">{IKON_UNDUH} Unduh Excel</a></div>
 {pager}
-<div class="scroll"><table>
-<caption>{jumlah} baris dari {dari_s} sampai {sampai_s}, waktu WIB.</caption>
+<p class="tabel-sub">{jumlah} baris dari {esc(rentang_eyd)}, waktu WIB.</p>
+<div class="scroll"><table class="tabel-jam">
+<caption class="sr-only">{jumlah} baris dari {esc(rentang_eyd)}, waktu WIB.</caption>
 <thead><tr>{kepala}</tr></thead>
 <tbody>{baris or '<tr><td colspan="7" class="kosong-panel">Tidak ada baris.</td></tr>'}</tbody></table></div>
 <p class="catatan">Buka <a href="{esc(tautan)}" rel="noopener noreferrer"
 target="_blank">tampilan baterai dan sinyal di Netra360</a> untuk data perangkat lengkap.</p></section>
-<footer class="kaki"><p>Sumber data: datalab.netra360.id.</p></footer>
+<footer class="kaki"><p>Sumber data dari datalab.netra360.id.</p></footer>
 <script src="/assets/grafik.js?v={int((ASET / 'grafik.js').stat().st_mtime)}"></script>"""
     return isi, dateline_alat, f"{s['name']} · Arsip TMAT"
 
@@ -1097,8 +1382,8 @@ class Handler(BaseHTTPRequestHandler):
                 503,
                 render(
                     "Arsip TMAT per jam",
-                    '<section><p class="kosong-panel">Arsip sedang tidak bisa dibuka. '
-                    "Coba lagi beberapa menit.</p></section>",
+                    '<section class="seksi"><p class="kosong-panel">Arsip sedang tidak bisa dibuka. '
+                    "Coba muat ulang beberapa menit lagi.</p></section>",
                     masthead("Arsip TMAT per jam", "Arsip sedang tidak bisa dibuka"),
                 ),
             )
@@ -1136,19 +1421,21 @@ class Handler(BaseHTTPRequestHandler):
                         render(
                             "Alat tidak ditemukan",
                             self._404(),
-                            masthead("Alat tidak ditemukan", "Alamat ini tidak ada"),
+                            masthead("Alat tidak ditemukan", "Alamat ini tidak ditemukan", ("Arsip TMAT", "/")),
                         ),
                     )
                 else:
                     isi, dateline, judul = hasil
-                    self.kirim(200, render(judul, isi, masthead(judul, dateline)))
+                    nama_alat = judul.split(" · ")[0]
+                    induk = ("Arsip TMAT", "/" + qs(area=area, pt=pt))
+                    self.kirim(200, render(judul, isi, masthead(nama_alat, dateline, induk)))
             else:
                 self.kirim(
                     404,
                     render(
-                        "Halaman tidak ada",
+                        "Halaman tidak ditemukan",
                         self._404(),
-                        masthead("Halaman tidak ada", "Alamat ini tidak ada"),
+                        masthead("Halaman tidak ditemukan", "Alamat ini tidak ditemukan", ("Arsip TMAT", "/")),
                     ),
                 )
         finally:
@@ -1157,8 +1444,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _404() -> str:
         return (
-            '<section><p class="kosong-panel">Alamat ini tidak ada.</p>'
-            '<p><a class="chip" href="/">Buka daftar semua alat</a></p></section>'
+            '<section class="seksi"><p class="kosong-panel">Alamat yang Anda buka tidak ditemukan.</p>'
+            '<p><a class="btn btn-dark" href="/">Buka daftar semua alat</a></p></section>'
         )
 
     def kirim_aset(self, jalur: str) -> None:

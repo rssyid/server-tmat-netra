@@ -183,6 +183,45 @@ class HalamanTest(unittest.TestCase):
         self.assertIn('id="data-grafik"', isi)
         self.assertIn("Terakhir kirim", isi)
         self.assertIn("Aktif", isi)
+        self.assertIn("Kelembapan tanah (%)", isi)
+        self.assertIn("Kembalikan tampilan", isi)
+        self.assertNotIn("Reset zoom", isi)
+        self.assertNotIn("Kelembaban", isi)
+
+    def test_matriks_punya_pita_24_jam_dan_bahasa_polos(self):
+        isi, _, _ = halaman_matriks(self.conn, "", "", False, SEKARANG)
+        self.assertIn('class="pita-24"', isi)
+        self.assertIn('data-label="Jaringan"', isi)
+        self.assertIn("Salin teks WhatsApp", isi)
+        self.assertNotIn("Copy untuk WhatsApp", isi)
+        self.assertIn("hujan 24 jam", isi)
+        self.assertIn("zona kering", isi)
+
+    def test_baterai_waspada_catat_sejak_turun_ke_50(self):
+        from serve import masalah_alat
+
+        self.conn.execute(
+            "INSERT INTO station VALUES (?,?,?,?,?,?,?)",
+            ("333", "GAN - B01", "Kalbar", "GAN", "GAN", "B01", AWAL_JAM),
+        )
+        t_ok = jam_mundur(3)
+        t_mulai = jam_mundur(2)
+        t_akhir = jam_mundur(1)
+        self.conn.executemany(
+            """INSERT INTO reading (imei, hour_iso, tmat_cm, rain_mm, soil_pct, lat, lon,
+               sat, collected_at, batt_soc, batt_v, batt_cur, batt_temp, rtt_ms, uplink_mode)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [
+                ("333", t_ok, -25.0, 0.0, 40.0, None, None, 8, AWAL_JAM, 62.0, 12.8, 0.0, 27.0, 60.0, "gsm"),
+                ("333", t_mulai, -26.0, 0.0, 40.0, None, None, 8, AWAL_JAM, 45.0, 12.5, -0.1, 27.0, 60.0, "gsm"),
+                ("333", t_akhir, -27.0, 0.0, 40.0, None, None, 8, AWAL_JAM, 42.0, 12.4, -0.1, 27.0, 60.0, "gsm"),
+            ],
+        )
+        st = [s for s in muat_stasiun(self.conn) if s["imei"] == "333"][0]
+        hasil = masalah_alat(self.conn, st, SEKARANG)
+        self.assertEqual(len(hasil), 1)
+        self.assertEqual(hasil[0][0], "Baterai waspada 42%")
+        self.assertEqual(hasil[0][4], t_mulai)
 
 
 if __name__ == "__main__":
