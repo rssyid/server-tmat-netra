@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Kirim ringkasan "perlu dicek" ke nomor WhatsApp yang diizinkan.
-# Dipanggil cron pukul 07.15 WIB. WA_DRY=1 untuk uji tanpa mengirim.
+# Dipanggil cron pukul 07.15 dan 16.15 WIB. WA_DRY=1 untuk uji tanpa mengirim.
 # Kalau gagal, kirim notifikasi ke Telegram.
 set -euo pipefail
 
@@ -37,23 +37,32 @@ if [ "${WA_DRY:-0}" = "1" ]; then
     exit 0
 fi
 
-NOMOR="${WA_NOMOR:-$(grep '^WHATSAPP_ALLOWED_USERS=' /home/ubuntu/.hermes/.env \
-    | cut -d= -f2 | cut -d, -f1 | tr -d ' ')}"
-if [ -z "$NOMOR" ]; then
+DAFTAR="${WA_NOMOR:-$(grep '^WHATSAPP_ALLOWED_USERS=' /home/ubuntu/.hermes/.env \
+    | cut -d= -f2 | tr -d ' ' | tr ',' ' ')}"
+read -ra NOMOR_LIST <<<"$DAFTAR"
+if [ "${#NOMOR_LIST[@]}" = "0" ]; then
     catat_gagal "WHATSAPP_ALLOWED_USERS kosong"
     exit 1
 fi
 
-HASIL=""
-for COBA in 1 2 3; do
-    HASIL="$("$HERMES" send --to "whatsapp:$NOMOR" --json <<<"$TEKS" 2>&1 || true)"
-    if printf '%s' "$HASIL" | grep -q '"success": *true'; then
-        echo "$LOG_PREFIX terkirim ke $NOMOR (percobaan $COBA)"
-        exit 0
+GAGAL=0
+for NOMOR in "${NOMOR_LIST[@]}"; do
+    [ -z "$NOMOR" ] && continue
+    HASIL=""
+    TERKIRIM=0
+    for COBA in 1 2 3; do
+        HASIL="$("$HERMES" send --to "whatsapp:$NOMOR" --json <<<"$TEKS" 2>&1 || true)"
+        if printf '%s' "$HASIL" | grep -q '"success": *true'; then
+            echo "$LOG_PREFIX terkirim ke $NOMOR (percobaan $COBA)"
+            TERKIRIM=1
+            break
+        fi
+        echo "$LOG_PREFIX gagal ke $NOMOR percobaan $COBA: $(printf '%s' "$HASIL" | tr '\n' ' ' | cut -c1-200)" >&2
+        [ "$COBA" -lt 3 ] && sleep 20
+    done
+    if [ "$TERKIRIM" = "0" ]; then
+        GAGAL=1
+        catat_gagal "kirim WhatsApp ke $NOMOR gagal 3 kali: $(printf '%s' "$HASIL" | tr '\n' ' ' | cut -c1-300)"
     fi
-    echo "$LOG_PREFIX gagal percobaan $COBA: $(printf '%s' "$HASIL" | tr '\n' ' ' | cut -c1-200)" >&2
-    [ "$COBA" -lt 3 ] && sleep 20
 done
-
-catat_gagal "kirim WhatsApp gagal 3 kali: $(printf '%s' "$HASIL" | tr '\n' ' ' | cut -c1-300)"
-exit 1
+exit $GAGAL
